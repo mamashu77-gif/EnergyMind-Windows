@@ -269,8 +269,15 @@ input, textarea { font-family: inherit; border: none; outline: none; background:
 .skills-page { flex: 1; display: flex; min-width: 0; background: #f7f8fa; }
 .skill-list { width: 320px; flex: none; display: flex; flex-direction: column; background: #fff; border-right: 1px solid var(--border); min-height: 0; }
 .skill-list-head { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 16px 16px 12px; border-bottom: 1px solid var(--border); }
+.skill-list-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .skill-list-head strong { font-size: 15px; font-weight: 600; color: #1f2328; }
 .skill-list-head span { font-size: 11px; color: var(--muted); }
+.skill-import-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 9px; font-size: 11px; font-weight: 500; color: var(--accent); background: rgba(47, 107, 255, 0.08); border: 1px solid rgba(47, 107, 255, 0.2); border-radius: 6px; transition: all 0.15s; }
+.skill-import-btn:hover:not(:disabled) { background: rgba(47, 107, 255, 0.15); }
+.skill-import-btn:disabled { opacity: 0.55; cursor: default; }
+.skill-import-notice, .skill-import-error { margin: 6px 0 0; padding: 6px 8px; font-size: 11px; line-height: 1.45; border-radius: 6px; word-break: break-word; }
+.skill-import-notice { color: #166534; background: #dcfce7; }
+.skill-import-error { color: #b91c1c; background: #fee2e2; }
 .skill-list-scroll { flex: 1; overflow-y: auto; padding: 8px; }
 .skill-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 10px; margin-bottom: 2px; border-radius: 8px; text-align: left; transition: background 0.15s; }
 .skill-row:hover { background: #f2f3f5; }

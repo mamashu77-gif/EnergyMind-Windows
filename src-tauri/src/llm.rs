@@ -48,6 +48,7 @@ fn tool_label(name: &str) -> String {
         "files_write_file" => "写入文件",
         "files_edit_file" => "编辑文件",
         "skill_read" => "读取技能",
+        "skill_import" => "导入技能包",
         "skill_save" => "保存技能",
         _ => name,
     }

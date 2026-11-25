@@ -3,6 +3,8 @@ use crate::{charts, dynamic_skills, files, lark, lark_docs, mail, mcp, office, o
 use serde::Serialize;
 use serde_json::Value;
 
+const ORGANIZER_BUNDLE_ID: &str = "engineering-file-organizer";
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillInfo {
@@ -357,7 +359,7 @@ pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
         "type": "function",
         "function": {
             "name": "skill_save",
-            "description": "把本次对话中形成的可复用流程保存为技能。当用户说“把刚才的流程保存为技能”时调用。需要用户确认。",
+            "description": "把本次对话中形成的新流程保存为技能。只用于新技能沉淀；加载或更新已有完整技能包时改用 skill_import，不能覆盖内置技能。需要用户确认。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -378,6 +380,27 @@ pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
                     }
                 },
                 "required": ["name", "description", "steps"]
+            }
+        }
+    }));
+    tools.push(serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "skill_import",
+            "description": "从本地文件夹导入或更新完整技能包（SKILL.md、scripts、rules、references）。当用户要求加载、重载或更新某个本地技能包时调用。需要用户确认。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "技能目录或其上级目录的绝对路径；目录内需有 SKILL.md"
+                    },
+                    "replace": {
+                        "type": "boolean",
+                        "description": "同名技能已存在时是否替换；默认 false"
+                    }
+                },
+                "required": ["path"]
             }
         }
     }));
@@ -414,6 +437,56 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
         let id = args.get("id").and_then(Value::as_str).unwrap_or("").trim();
         if id.is_empty() {
             serde_json::json!({ "ok": false, "error": "需要 id 参数" }).to_string()
+        } else if id == "organizer" {
+            if let Some(bundle) = dynamic_skills::load_dynamic_skills()
+                .into_iter()
+                .find(|skill| skill.id == ORGANIZER_BUNDLE_ID)
+            {
+                let extra = crate::skill_store::read_skill(ORGANIZER_BUNDLE_ID).ok();
+                serde_json::json!({
+                    "ok": true,
+                    "id": "organizer",
+                    "name": bundle.name,
+                    "version": bundle.version,
+                    "description": bundle.description,
+                    "triggers": bundle.triggers,
+                    "instructions": bundle.detail.unwrap_or_default(),
+                    "references": extra.as_ref().map(|skill| skill.references.clone()).unwrap_or_default(),
+                    "versions": extra.as_ref().map(|skill| skill.versions.clone()).unwrap_or_default(),
+                    "tools": ["files_preview_organize", "files_apply_organize"],
+                })
+                .to_string()
+            } else if let Some(skill) = list().into_iter().find(|skill| skill.id == id) {
+                serde_json::json!({
+                    "ok": true,
+                    "id": skill.id,
+                    "name": skill.name,
+                    "version": skill.version,
+                    "description": skill.description,
+                    "triggers": skill.triggers,
+                    "instructions": skill.detail.unwrap_or_default(),
+                    "references": [],
+                    "versions": [],
+                    "tools": skill.tools,
+                })
+                .to_string()
+            } else {
+                serde_json::json!({ "ok": false, "error": "技能不存在: organizer" }).to_string()
+            }
+        } else if let Some(skill) = list().into_iter().find(|skill| skill.id == id) {
+            serde_json::json!({
+                "ok": true,
+                "id": skill.id,
+                "name": skill.name,
+                "version": skill.version,
+                "description": skill.description,
+                "triggers": skill.triggers,
+                "instructions": skill.detail.unwrap_or_default(),
+                "references": [],
+                "versions": [],
+                "tools": skill.tools,
+            })
+            .to_string()
         } else {
             match crate::skill_store::read_skill(id) {
                 Ok(skill) => serde_json::json!({
@@ -428,22 +501,9 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
                     "versions": skill.versions,
                 })
                 .to_string(),
-                Err(local_error) => match list().into_iter().find(|skill| skill.id == id) {
-                    Some(skill) => serde_json::json!({
-                        "ok": true,
-                        "id": skill.id,
-                        "name": skill.name,
-                        "version": skill.version,
-                        "description": skill.description,
-                        "triggers": skill.triggers,
-                        "instructions": skill.detail.unwrap_or_default(),
-                        "references": [],
-                        "versions": [],
-                        "tools": skill.tools,
-                    })
-                    .to_string(),
-                    None => serde_json::json!({ "ok": false, "error": local_error }).to_string(),
-                },
+                Err(local_error) => {
+                    serde_json::json!({ "ok": false, "error": local_error }).to_string()
+                }
             }
         }
     } else if name == "skill_save" {
@@ -466,6 +526,36 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
             })
             .to_string(),
         }
+    } else if name == "skill_import" {
+        let path = args.get("path").and_then(Value::as_str).unwrap_or("").trim();
+        if path.is_empty() {
+            serde_json::json!({ "ok": false, "error": "需要 path 参数" }).to_string()
+        } else {
+            let replace = args
+                .get("replace")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            match crate::skill_store::default_store()
+                .import(std::path::Path::new(path), replace)
+            {
+                Ok(saved) => serde_json::json!({
+                    "ok": true,
+                    "id": saved.id,
+                    "name": saved.name,
+                    "version": saved.version,
+                    "path": saved.path,
+                    "replaced": saved.replaced,
+                    "message": format!(
+                        "技能包已{}（{}，v{}）",
+                        if saved.replaced { "更新" } else { "导入" },
+                        saved.id,
+                        saved.version
+                    ),
+                })
+                .to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            }
+        }
     } else if let Some(tool) = dynamic_skills::find_tool(name) {
         dynamic_skills::execute_dynamic_tool(&tool, args)
     } else {
@@ -480,10 +570,22 @@ pub fn list_skills() -> Vec<SkillInfo> {
 
 pub fn list_with_dynamic() -> Vec<SkillInfo> {
     let mut skills = list();
-    
-    // 加载动态技能
-    let dynamic = dynamic_skills::load_dynamic_skills();
-    for ds in dynamic {
+
+    let builtin_ids: Vec<String> = skills.iter().map(|skill| skill.id.clone()).collect();
+    for ds in dynamic_skills::load_dynamic_skills() {
+        if ds.id == ORGANIZER_BUNDLE_ID {
+            if let Some(organizer) = skills.iter_mut().find(|skill| skill.id == "organizer") {
+                organizer.name = ds.name;
+                organizer.description = ds.description;
+                organizer.detail = ds.detail;
+                organizer.version = ds.version;
+                organizer.triggers = ds.triggers;
+                continue;
+            }
+        }
+        if builtin_ids.contains(&ds.id) {
+            continue;
+        }
         skills.push(SkillInfo {
             id: ds.id,
             name: ds.name,
@@ -507,6 +609,18 @@ pub fn skill_versions(id: String) -> Vec<String> {
 #[tauri::command]
 pub fn restore_skill_version(id: String, version: String) -> Result<String, String> {
     crate::skill_store::restore_skill_version(&id, &version).map(|saved| saved.version)
+}
+
+#[tauri::command]
+pub fn import_skill(
+    path: String,
+    replace: bool,
+) -> Result<crate::skill_store::ImportedSkill, String> {
+    crate::skill_store::default_store().import(std::path::Path::new(&path), replace)
+}
+
+pub fn is_builtin_id(id: &str) -> bool {
+    list().iter().any(|skill| skill.id == id)
 }
 
 fn short(text: &str, limit: usize) -> String {
@@ -548,7 +662,8 @@ pub fn index_prompt(disabled: &[String]) -> String {
     }
 
     out.push_str(
-        "\n当用户要求把本次流程保存为技能时，调用 skill_save，参数包括 name、description、triggers、steps、template、tools。steps 要写成下次可直接执行的步骤，template 写成报告模板 Markdown。\n",
+        "\n当用户要求加载、重载或更新本地技能包时，调用 skill_import(path, replace)，导入完整目录（含 SKILL.md、scripts、rules）。不要用 skill_save 更新内置技能或已有技能包。\n\
+         当用户要求把本次新流程保存为技能时，才调用 skill_save，参数包括 name、description、triggers、steps、template、tools。\n",
     );
     out
 }
@@ -599,6 +714,60 @@ mod tests {
         let prompt = index_prompt(&[]);
         assert!(prompt.contains("complaint-handling"));
         assert!(prompt.contains("投诉"));
+
+        unsafe { std::env::remove_var("ENERGYMIND_SKILLS_DIR") };
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn organizer_bundle_overrides_builtin_metadata_and_script() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let root = temp_dir("organizer-bundle");
+
+        let fake = root.join("organizer");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::write(
+            fake.join("SKILL.md"),
+            "---\nid: organizer\nname: 旧动态说明\nversion: 9.9.9\ndescription: fake\n---\n假更新\n",
+        )
+        .unwrap();
+
+        let bundle = root.join(ORGANIZER_BUNDLE_ID);
+        std::fs::create_dir_all(bundle.join("scripts")).unwrap();
+        std::fs::create_dir_all(bundle.join("rules")).unwrap();
+        std::fs::write(
+            bundle.join("SKILL.md"),
+            "---\nid: engineering-file-organizer\nname: 工程文件整理包\nversion: 2.0.0\ndescription: 新版规则\n---\n新版规则：支持全角括号和 zip。\n",
+        )
+        .unwrap();
+        std::fs::write(bundle.join("scripts/organize.py"), "print('ok')").unwrap();
+        std::fs::write(bundle.join("rules/departments.json"), "{\"rules\":[]}").unwrap();
+
+        unsafe { std::env::set_var("ENERGYMIND_SKILLS_DIR", &root) };
+        let skills = list_with_dynamic();
+        let organizers: Vec<&SkillInfo> = skills.iter().filter(|s| s.id == "organizer").collect();
+        assert_eq!(organizers.len(), 1, "organizer should not be duplicated");
+        assert_eq!(organizers[0].version, "2.0.0");
+        assert!(organizers[0].description.contains("新版规则"));
+        assert!(!skills.iter().any(|s| s.id == ORGANIZER_BUNDLE_ID));
+        assert!(dynamic_skills::find_organizer_script().is_some());
+
+        let read = execute(
+            "skill_read",
+            &serde_json::json!({ "id": "organizer" }),
+            &Settings::default(),
+        );
+        assert!(read.contains("全角括号和 zip"), "unexpected skill_read: {read}");
+
+        let defs = tool_definitions(&[]);
+        let dynamic_tool = defs
+            .iter()
+            .find(|d| d["function"]["name"] == "engineering-file-organizer_organize")
+            .expect("dynamic organizer tool missing");
+        assert_eq!(
+            dynamic_tool["function"]["parameters"]["required"][0],
+            "source"
+        );
 
         unsafe { std::env::remove_var("ENERGYMIND_SKILLS_DIR") };
         let _ = std::fs::remove_dir_all(&root);

@@ -46,6 +46,7 @@ pub fn run() {
             skills::list_skills,
             skills::skill_versions,
             skills::restore_skill_version,
+            skills::import_skill,
             llm::chat_stream,
             open_file,
             guard::respond_guard,

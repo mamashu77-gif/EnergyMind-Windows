@@ -1,6 +1,10 @@
-use crate::runner;
+use crate::{dynamic_skills, runner};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 // 来自 engineering-file-organizer 技能：按已确认样例复制并重命名 PCB/PCBA 物料资料
 const SCRIPT: &str = r#"#!/usr/bin/env python3
@@ -86,6 +90,49 @@ fn python_exe() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("python"))
 }
 
+fn run_external_organizer(script: &Path, source: &str, output: &str, apply: bool) -> String {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut command = Command::new(python_exe());
+    command
+        .arg(script)
+        .arg(source)
+        .arg(output)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1");
+    if apply {
+        command.arg("--apply");
+    }
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+
+    match command.output() {
+        Ok(result) => {
+            let stdout = String::from_utf8_lossy(&result.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&result.stderr).trim().to_string();
+            if result.status.success() && !stdout.is_empty() {
+                return stdout;
+            }
+            if let Ok(report) = serde_json::from_str::<Value>(&stdout) {
+                if report.get("blocked").is_some() {
+                    return stdout;
+                }
+            }
+            let detail = if stderr.is_empty() { stdout } else { stderr };
+            json!({
+                "ok": false,
+                "error": detail.chars().take(800).collect::<String>()
+            })
+            .to_string()
+        }
+        Err(error) => json!({
+            "ok": false,
+            "error": format!("无法启动技能脚本: {error}")
+        })
+        .to_string(),
+    }
+}
+
 pub fn execute(name: &str, args: &Value) -> String {
     let apply = match name {
         "files_preview_organize" => false,
@@ -97,6 +144,10 @@ pub fn execute(name: &str, args: &Value) -> String {
     let output = args.get("output").and_then(Value::as_str).unwrap_or("").trim();
     if source.is_empty() || output.is_empty() {
         return json!({ "ok": false, "error": "需要 source 和 output 两个目录路径" }).to_string();
+    }
+
+    if let Some(script) = dynamic_skills::find_organizer_script() {
+        return run_external_organizer(&script, source, output, apply);
     }
 
     let mut argv = vec![source, output];

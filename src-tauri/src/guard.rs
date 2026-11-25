@@ -23,6 +23,7 @@ const GUARDED_TOOLS: &[&str] = &[
     "mcp_add_server",
     "mcp_remove_server",
     "sync_import_data",
+    "skill_import",
     "skill_save",
 ];
 

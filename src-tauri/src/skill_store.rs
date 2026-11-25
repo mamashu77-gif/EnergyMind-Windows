@@ -9,6 +9,7 @@ const MAX_TEMPLATE: usize = 40_000;
 const MAX_TRIGGERS: usize = 12;
 const MAX_TOOLS: usize = 24;
 const MAX_HISTORY: usize = 5;
+const SKILL_EXISTS_PREFIX: &str = "SKILL_EXISTS:";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +36,16 @@ pub struct SavedSkill {
     pub version: String,
     pub path: String,
     pub created: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedSkill {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub path: String,
+    pub replaced: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,6 +99,12 @@ impl SkillStore {
             _ => slugify(&draft.name),
         };
 
+        if crate::skills::is_builtin_id(&id) {
+            return Err(format!(
+                "「{id}」是内置技能，不能通过 skill_save 覆盖；请用 skill_import 导入完整技能包"
+            ));
+        }
+
         let dir = self.skill_dir(&id);
         fs::create_dir_all(&dir).map_err(|e| format!("创建技能目录失败: {e}"))?;
 
@@ -125,6 +142,76 @@ impl SkillStore {
             version,
             path: dir.to_string_lossy().to_string(),
             created,
+        })
+    }
+
+    pub fn import(&self, source: &Path, replace: bool) -> Result<ImportedSkill, String> {
+        let source = resolve_skill_dir(source)?;
+        let raw = fs::read_to_string(source.join("SKILL.md"))
+            .map_err(|e| format!("读取 SKILL.md 失败: {e}"))?;
+        let parsed = dynamic_skills::parse_skill(&raw)
+            .ok_or("SKILL.md 缺少合法的 frontmatter 或 name 字段")?;
+        let folder_id = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("无法读取技能目录名")?;
+        let id = match parsed.id.as_deref() {
+            Some(declared) => declared.trim().to_string(),
+            None => folder_id.trim().to_ascii_lowercase(),
+        };
+
+        if !valid_id(&id) {
+            return Err(
+                "技能 ID 只能包含小写字母、数字和连字符，长度 2-40，且不能以连字符开头或结尾"
+                    .to_string(),
+            );
+        }
+        if crate::skills::is_builtin_id(&id) {
+            return Err(format!("技能 ID 与内置技能冲突: {id}"));
+        }
+
+        fs::create_dir_all(&self.root).map_err(|e| format!("创建技能目录失败: {e}"))?;
+        let target = self.skill_dir(&id);
+        let replaced = target.exists();
+        if replaced && !replace {
+            return Err(format!("{SKILL_EXISTS_PREFIX}{id}"));
+        }
+
+        let token = uuid::Uuid::new_v4().to_string();
+        let staging = self.root.join(format!(".import-{token}"));
+        if let Err(error) = copy_skill_tree(&source, &staging) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+
+        let backup = if replaced {
+            let backup = self.root.join(format!(".backup-{token}"));
+            if let Err(error) = fs::rename(&target, &backup) {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(format!("备份现有技能失败: {error}"));
+            }
+            Some(backup)
+        } else {
+            None
+        };
+
+        if let Err(error) = fs::rename(&staging, &target) {
+            let _ = fs::remove_dir_all(&staging);
+            if let Some(backup) = &backup {
+                let _ = fs::rename(backup, &target);
+            }
+            return Err(format!("安装技能失败: {error}"));
+        }
+        if let Some(backup) = backup {
+            let _ = fs::remove_dir_all(backup);
+        }
+
+        Ok(ImportedSkill {
+            id,
+            name: parsed.name,
+            version: parsed.version,
+            path: target.to_string_lossy().to_string(),
+            replaced,
         })
     }
 
@@ -250,6 +337,55 @@ pub fn skill_versions(id: &str) -> Vec<String> {
 
 pub fn restore_skill_version(id: &str, version: &str) -> Result<SavedSkill, String> {
     default_store().restore(id, version)
+}
+
+fn resolve_skill_dir(source: &Path) -> Result<PathBuf, String> {
+    let root = source
+        .canonicalize()
+        .map_err(|_| format!("目录不存在: {}", source.display()))?;
+    if !root.is_dir() {
+        return Err("请选择包含 SKILL.md 的技能文件夹".to_string());
+    }
+    if root.join("SKILL.md").is_file() {
+        return Ok(root);
+    }
+
+    let mut candidates = Vec::new();
+    let entries = fs::read_dir(&root).map_err(|e| format!("读取目录失败: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.join("SKILL.md").is_file() {
+            candidates.push(path);
+        }
+    }
+
+    match candidates.len() {
+        1 => Ok(candidates.remove(0)),
+        0 => Err("所选文件夹内没有 SKILL.md，请选择技能目录或其上级目录".to_string()),
+        _ => Err("所选文件夹包含多个技能，请直接选择其中一个技能目录".to_string()),
+    }
+}
+
+fn copy_skill_tree(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("创建临时技能目录失败: {e}"))?;
+    let entries = fs::read_dir(from).map_err(|e| format!("读取技能目录失败: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("读取文件类型失败 {}: {e}", path.display()))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let destination = to.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_skill_tree(&path, &destination)?;
+        } else if file_type.is_file() {
+            fs::copy(&path, &destination)
+                .map_err(|e| format!("复制文件失败 {}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -484,6 +620,16 @@ mod tests {
         (SkillStore::new(&root), root)
     }
 
+    fn temp_path(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "energymind-store-source-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     fn draft(steps: &str) -> SkillDraft {
         SkillDraft {
             id: Some("complaint-handling".to_string()),
@@ -541,6 +687,98 @@ mod tests {
         item.id = None;
         let saved = store.save(&item).unwrap();
         assert!(saved.id.starts_with("skill-"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imports_external_skill_directory_with_assets() {
+        let (store, root) = temp_store("import");
+        let parent = temp_path("external");
+        let skill_dir = parent.join("engineering-file-organizer");
+        fs::create_dir_all(skill_dir.join("rules")).unwrap();
+        fs::create_dir_all(skill_dir.join("scripts")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: 工程文件整理\ndescription: 按规则整理物料资料\nversion: 1.2.0\n---\n\n## 步骤\n1. 先预览\n",
+        )
+        .unwrap();
+        fs::write(skill_dir.join("rules/departments.json"), "{}").unwrap();
+        fs::write(skill_dir.join("scripts/organize.py"), "print('ok')").unwrap();
+
+        let imported = store.import(&parent, false).unwrap();
+        assert_eq!(imported.id, "engineering-file-organizer");
+        assert_eq!(imported.version, "1.2.0");
+        assert!(!imported.replaced);
+        assert!(root.join("engineering-file-organizer/rules/departments.json").exists());
+        assert!(root.join("engineering-file-organizer/scripts/organize.py").exists());
+
+        let content = store.read("engineering-file-organizer").unwrap();
+        assert!(content.instructions.contains("先预览"));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn import_rejects_existing_skill_unless_replaced() {
+        let (store, root) = temp_store("replace");
+        let parent = temp_path("replace-source");
+        let skill_dir = parent.join("replaceable-skill");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: 可替换技能\ndescription: test\nversion: 1.0.0\n---\n\n第一版\n",
+        )
+        .unwrap();
+
+        let first = store.import(&skill_dir, false).unwrap();
+        assert!(!first.replaced);
+        let error = store.import(&skill_dir, false).unwrap_err();
+        assert!(error.starts_with("SKILL_EXISTS:"));
+
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: 可替换技能\ndescription: test\nversion: 1.1.0\n---\n\n第二版\n",
+        )
+        .unwrap();
+        let replaced = store.import(&skill_dir, true).unwrap();
+        assert!(replaced.replaced);
+        assert_eq!(replaced.version, "1.1.0");
+        assert!(store.read(&first.id).unwrap().instructions.contains("第二版"));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn import_uses_declared_skill_id() {
+        let (store, root) = temp_store("declared-id");
+        let parent = temp_path("declared-id-source");
+        let skill_dir = parent.join("source-folder");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: 声明 ID\nid: declared-skill\ndescription: test\nversion: 2.0.0\n---\n\n内容\n",
+        )
+        .unwrap();
+
+        let imported = store.import(&parent, false).unwrap();
+        assert_eq!(imported.id, "declared-skill");
+        assert!(root.join("declared-skill/SKILL.md").exists());
+        assert!(store.read("declared-skill").is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn save_rejects_builtin_skill_id() {
+        let (store, root) = temp_store("builtin-id");
+        let mut item = draft("步骤");
+        item.id = Some("organizer".to_string());
+        let error = store.save(&item).unwrap_err();
+        assert!(error.contains("内置技能"));
+        assert!(!root.join("organizer").exists());
         let _ = fs::remove_dir_all(&root);
     }
 }

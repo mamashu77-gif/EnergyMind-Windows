@@ -139,7 +139,8 @@ fn scan_skills(dir: &PathBuf, source: &str, skills: &mut Vec<DynamicSkill>) {
             if !skill_path.is_dir() {
                 continue;
             }
-            if skill_path.file_name().and_then(|n| n.to_str()) == Some("team") {
+            let folder_name = skill_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if folder_name == "team" || folder_name.starts_with('.') {
                 continue;
             }
 
@@ -181,14 +182,40 @@ fn scan_skills(dir: &PathBuf, source: &str, skills: &mut Vec<DynamicSkill>) {
                             .and_then(|n| n.to_str())
                             .unwrap_or("")
                             .to_string();
+                        let parameters = if tool_name == "organize" {
+                            serde_json::json!({
+                                "type": "object",
+                                "properties": {
+                                    "source": {
+                                        "type": "string",
+                                        "description": "来源物料目录的绝对路径"
+                                    },
+                                    "output": {
+                                        "type": "string",
+                                        "description": "尚不存在的输出目录，不能与来源互为父子目录"
+                                    },
+                                    "apply": {
+                                        "type": "boolean",
+                                        "description": "false 仅预览；true 在确认后执行复制"
+                                    },
+                                    "strict": {
+                                        "type": "boolean",
+                                        "description": "存在未识别文件时也阻断"
+                                    }
+                                },
+                                "required": ["source", "output"]
+                            })
+                        } else {
+                            serde_json::json!({
+                                "type": "object",
+                                "properties": {},
+                            })
+                        };
 
                         tools.push(DynamicTool {
                             name: format!("{}_{}", skill_id, tool_name),
                             description: format!("{} - {}", parsed.name, tool_name),
-                            parameters: serde_json::json!({
-                                "type": "object",
-                                "properties": {},
-                            }),
+                            parameters,
                             script_path,
                             script_type,
                         });
@@ -222,6 +249,26 @@ pub fn load_dynamic_skills() -> Vec<DynamicSkill> {
     scan_skills(&dir, "local", &mut skills);
     scan_skills(&dir.join("team"), "team", &mut skills);
     skills
+}
+
+pub fn find_organizer_script() -> Option<PathBuf> {
+    let mut fallback = None;
+    for skill in load_dynamic_skills() {
+        if skill.source == "team" || skill.id == "organizer" {
+            continue;
+        }
+        let script = skill.path.join("scripts").join("organize.py");
+        if !script.is_file() {
+            continue;
+        }
+        if skill.id == "engineering-file-organizer" {
+            return Some(script);
+        }
+        if fallback.is_none() && skill.path.join("rules").join("departments.json").is_file() {
+            fallback = Some(script);
+        }
+    }
+    fallback
 }
 
 pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
@@ -289,7 +336,35 @@ pub fn execute_dynamic_tool(tool: &DynamicTool, args: &Value) -> String {
     };
     
     // 添加参数
-    if let Some(obj) = args.as_object() {
+    let organizer_script = tool
+        .script_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        == Some("organize");
+
+    if organizer_script {
+        let source = args.get("source").and_then(Value::as_str).unwrap_or("").trim();
+        let output = args.get("output").and_then(Value::as_str).unwrap_or("").trim();
+        if source.is_empty() || output.is_empty() {
+            return serde_json::json!({
+                "ok": false,
+                "error": "需要 source 和 output 两个目录路径"
+            })
+            .to_string();
+        }
+        cmd.arg(source).arg(output);
+        if arg_flag(args, "apply") {
+            cmd.arg("--apply");
+        }
+        if arg_flag(args, "strict") {
+            cmd.arg("--strict");
+        }
+        if let Some(rules) = args.get("rules").and_then(Value::as_str) {
+            if !rules.trim().is_empty() {
+                cmd.arg("--rules").arg(rules);
+            }
+        }
+    } else if let Some(obj) = args.as_object() {
         for (key, value) in obj {
             if let Some(s) = value.as_str() {
                 cmd.arg(format!("--{}", key));
@@ -313,6 +388,13 @@ pub fn execute_dynamic_tool(tool: &DynamicTool, args: &Value) -> String {
                     stdout
                 }
             } else {
+                if organizer_script {
+                    if let Ok(report) = serde_json::from_str::<Value>(&stdout) {
+                        if report.get("blocked").is_some() {
+                            return stdout;
+                        }
+                    }
+                }
                 let detail = if stderr.is_empty() { stdout } else { stderr };
                 serde_json::json!({"ok": false, "error": detail}).to_string()
             }
@@ -321,4 +403,14 @@ pub fn execute_dynamic_tool(tool: &DynamicTool, args: &Value) -> String {
             serde_json::json!({"ok": false, "error": format!("无法启动脚本: {}", e)}).to_string()
         }
     }
+}
+
+fn arg_flag(args: &Value, key: &str) -> bool {
+    args.get(key)
+        .and_then(|value| match value {
+            Value::Bool(value) => Some(*value),
+            Value::String(value) => Some(value.eq_ignore_ascii_case("true") || value == "1"),
+            _ => None,
+        })
+        .unwrap_or(false)
 }

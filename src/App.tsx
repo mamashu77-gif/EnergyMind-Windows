@@ -10,6 +10,7 @@ import type {
   BudgetStatus,
   Conversation,
   GuardRequest,
+  ImportedSkill,
   Message,
   Settings,
   SkillInfo,
@@ -267,13 +268,19 @@ function SkillActionPanel({
   onRunTool,
 }: {
   skill: SkillInfo;
-  onRunTool: (toolName: string, args: Record<string, string>) => void;
+  onRunTool: (toolName: string, args: Record<string, unknown>) => void;
 }) {
   const [sourcePath, setSourcePath] = useState("");
   const [outputPath, setOutputPath] = useState("");
 
-  // 只有 organizer 技能显示文件夹选择
-  if (skill.id !== "organizer") return null;
+  const previewTool = skill.tools.includes("files_preview_organize")
+    ? "files_preview_organize"
+    : skill.tools.find((tool) => tool.endsWith("_organize"));
+  const applyTool = skill.tools.includes("files_apply_organize")
+    ? "files_apply_organize"
+    : previewTool;
+  if (!previewTool || !applyTool) return null;
+  const dynamicTool = previewTool !== "files_preview_organize";
 
   const canPreview = sourcePath.trim() && outputPath.trim();
   const canApply = canPreview;
@@ -319,10 +326,12 @@ function SkillActionPanel({
           className="skill-action-btn preview"
           disabled={!canPreview}
           onClick={() =>
-            onRunTool("files_preview_organize", {
-              source: sourcePath.trim(),
-              output: outputPath.trim(),
-            })
+            onRunTool(
+              previewTool,
+              dynamicTool
+                ? { source: sourcePath.trim(), output: outputPath.trim(), apply: false }
+                : { source: sourcePath.trim(), output: outputPath.trim() },
+            )
           }
         >
           预览整理计划
@@ -331,10 +340,12 @@ function SkillActionPanel({
           className="skill-action-btn apply"
           disabled={!canApply}
           onClick={() =>
-            onRunTool("files_apply_organize", {
-              source: sourcePath.trim(),
-              output: outputPath.trim(),
-            })
+            onRunTool(
+              applyTool,
+              dynamicTool
+                ? { source: sourcePath.trim(), output: outputPath.trim(), apply: true }
+                : { source: sourcePath.trim(), output: outputPath.trim() },
+            )
           }
         >
           执行整理
@@ -424,6 +435,9 @@ export default function App() {
   const [view, setView] = useState<"chat" | "skills">("chat");
   const [skills, setSkills] = useState<SkillInfo[]>([]);
   const [activeSkillId, setActiveSkillId] = useState<string | null>(null);
+  const [importingSkill, setImportingSkill] = useState(false);
+  const [skillImportError, setSkillImportError] = useState<string | null>(null);
+  const [skillImportNotice, setSkillImportNotice] = useState<string | null>(null);
   const [showModelSelector, setShowModelSelector] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
 
@@ -668,15 +682,70 @@ export default function App() {
     [settings.disabledSkills, toggleSkill],
   );
 
-  const loadSkills = useCallback(() => {
-    if (!isTauri()) return;
-    invoke<SkillInfo[]>("list_skills")
-      .then(setSkills)
-      .catch(() => setSkills([]));
+  const loadSkills = useCallback(async (): Promise<SkillInfo[]> => {
+    if (!isTauri()) return [];
+    try {
+      const list = await invoke<SkillInfo[]>("list_skills");
+      setSkills(list);
+      return list;
+    } catch {
+      setSkills([]);
+      return [];
+    }
   }, []);
 
+  const importSkill = useCallback(async () => {
+    if (!isTauri() || importingSkill) return;
+    setImportingSkill(true);
+    setSkillImportError(null);
+    setSkillImportNotice(null);
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "选择技能文件夹（含 SKILL.md）",
+      });
+      if (!selected || typeof selected !== "string") return;
+
+      let result: ImportedSkill;
+      try {
+        result = await invoke<ImportedSkill>("import_skill", {
+          path: selected,
+          replace: false,
+        });
+      } catch (error) {
+        const message = typeof error === "string" ? error : String(error);
+        if (!message.startsWith("SKILL_EXISTS:")) throw error;
+        const id = message.slice("SKILL_EXISTS:".length);
+        if (!window.confirm(`技能「${id}」已存在，是否用所选版本替换？`)) return;
+        result = await invoke<ImportedSkill>("import_skill", {
+          path: selected,
+          replace: true,
+        });
+      }
+
+      await loadSkills();
+      setActiveSkillId(
+        result.id === "engineering-file-organizer" ? "organizer" : result.id,
+      );
+      setSkillImportNotice(
+        `${result.replaced ? "已更新" : "已导入"}「${result.name}」（${result.id}，v${result.version}）`,
+      );
+    } catch (error) {
+      setSkillImportError(
+        typeof error === "string"
+          ? error
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
+    } finally {
+      setImportingSkill(false);
+    }
+  }, [importingSkill, loadSkills]);
+
   useEffect(() => {
-    loadSkills();
+    void loadSkills();
 
     // Fetch available models from gateway (dynamic, supports new models)
     invoke<string[]>("get_available_models")
@@ -689,7 +758,7 @@ export default function App() {
   }, [loadSkills]);
 
   useEffect(() => {
-    if (view === "skills") loadSkills();
+    if (view === "skills") void loadSkills();
   }, [view, loadSkills]);
 
   // 网关模型 ID 区分大小写：已保存的模型若不在网关列表中，自动纠正为可用模型
@@ -725,10 +794,10 @@ export default function App() {
 
   // 通过聊天发送工具调用请求
   const runToolViaChat = useCallback(
-    (toolName: string, args: Record<string, string>) => {
+    (toolName: string, args: Record<string, unknown>) => {
       const toolLabel = TOOL_LABELS[toolName] ?? toolName;
       const argsText = Object.entries(args)
-        .map(([k, v]) => `${k}: ${v}`)
+        .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`)
         .join("\n");
       const prompt = `请调用 ${toolLabel} 工具，参数如下：\n${argsText}`;
       setDraft(prompt);
@@ -984,9 +1053,24 @@ export default function App() {
           <main className="skills-page">
             <aside className="skill-list">
               <div className="skill-list-head">
-                <strong>技能</strong>
+                <div className="skill-list-title">
+                  <strong>技能</strong>
+                  <button
+                    className="skill-import-btn"
+                    onClick={() => void importSkill()}
+                    disabled={importingSkill}
+                    title="导入包含 SKILL.md 的技能文件夹"
+                  >
+                    <Icon name="plus" />
+                    {importingSkill ? "导入中…" : "导入技能"}
+                  </button>
+                </div>
                 <span>共 {skills.length} 个 · 拖动可排序</span>
-                <span>对话里说「把刚才的流程保存为技能」即可沉淀</span>
+                <span>支持含 SKILL.md 的文件夹；同名技能可确认替换</span>
+                {skillImportNotice && (
+                  <p className="skill-import-notice">{skillImportNotice}</p>
+                )}
+                {skillImportError && <p className="skill-import-error">{skillImportError}</p>}
               </div>
               <div className="skill-list-scroll">
                 {orderedSkills.map((skill) => {
@@ -1124,12 +1208,15 @@ export default function App() {
                     </div>
                   )}
 
-                  {activeSkill.id === "organizer" && activeSkillEnabled && (
+                  {activeSkill.tools.some(
+                    (tool) => tool === "files_preview_organize" || tool.endsWith("_organize"),
+                  ) &&
+                    activeSkillEnabled && (
                     <div className="skill-block">
                       <h3>整理向导</h3>
                       <SkillActionPanel skill={activeSkill} onRunTool={runToolViaChat} />
                     </div>
-                  )}
+                    )}
 
                   {activeSkill.detail && (
                     <div className="skill-block">

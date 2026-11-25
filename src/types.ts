@@ -47,6 +47,14 @@ export type SkillInfo = {
   triggers?: string[];
 };
 
+export type ImportedSkill = {
+  id: string;
+  name: string;
+  version: string;
+  path: string;
+  replaced: boolean;
+};
+
 export type GuardRequest = {
   id: string;
   toolName: string;
