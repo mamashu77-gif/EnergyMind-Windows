@@ -790,6 +790,16 @@ export default function App() {
       setDraft("");
       setBusy(true);
       streamRef.current = { streamId, convId, msgId: assistantMessage.id };
+      const watchdog = window.setTimeout(() => {
+        if (streamRef.current?.streamId !== streamId) return;
+        streamRef.current = null;
+        setBusy(false);
+        patchMessage(convId, assistantMessage.id, (message) => ({
+          ...message,
+          streaming: false,
+          error: "响应超时，请重试",
+        }));
+      }, 5 * 60 * 1000);
 
       try {
         await invoke("chat_stream", {
@@ -815,13 +825,18 @@ export default function App() {
           error: text,
         }));
       } finally {
-        streamRef.current = null;
-        setBusy(false);
+        window.clearTimeout(watchdog);
+        if (streamRef.current?.streamId === streamId) {
+          streamRef.current = null;
+          setBusy(false);
+        }
         setConversations((prev) =>
           prev.map((conversation) => ({
             ...conversation,
             messages: conversation.messages.map((message) =>
-              message.streaming ? { ...message, streaming: false } : message,
+              message.id === assistantMessage.id && message.streaming
+                ? { ...message, streaming: false }
+                : message,
             ),
           })),
         );

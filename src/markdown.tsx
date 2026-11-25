@@ -119,16 +119,18 @@ function Chart({ raw }: { raw: string }) {
   );
 }
 
-function isBlockStart(line: string): boolean {
-  return (
-    !line.trim() ||
-    /^\s*```/.test(line) ||
-    /^\s*#{1,6}\s/.test(line) ||
-    /^\s*[-*+]\s/.test(line) ||
-    /^\s*\d+[.)]\s/.test(line) ||
-    /^\s*>\s?/.test(line) ||
-    isTableRow(line)
-  );
+function startsBlockAt(lines: string[], index: number): boolean {
+  const line = lines[index];
+  if (!line.trim()) return true;
+  if (/^\s*```/.test(line)) return true;
+  if (/^\s*#{1,6}\s/.test(line)) return true;
+  if (/^\s*[-*+]\s/.test(line)) return true;
+  if (/^\s*\d+[.)]\s/.test(line)) return true;
+  if (/^\s*>\s?/.test(line)) return true;
+  if (isTableRow(line)) {
+    return index + 1 < lines.length && isTableSeparator(lines[index + 1]);
+  }
+  return false;
 }
 
 export function Markdown({ text }: { text: string }) {
@@ -261,8 +263,12 @@ export function Markdown({ text }: { text: string }) {
     }
 
     const paragraph: string[] = [];
-    while (index < lines.length && !isBlockStart(lines[index])) {
+    while (index < lines.length && !startsBlockAt(lines, index)) {
       paragraph.push(lines[index].trim());
+      index += 1;
+    }
+    if (paragraph.length === 0) {
+      paragraph.push(line.trim());
       index += 1;
     }
     blocks.push(

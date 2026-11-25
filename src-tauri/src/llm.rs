@@ -2,8 +2,11 @@ use crate::{budget, settings};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const TOOL_EXEC_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +62,50 @@ fn slice(text: &str, limit: usize) -> String {
     format!("{head}...")
 }
 
+async fn next_with_idle_timeout<S>(
+    stream: &mut S,
+    idle: Duration,
+) -> Result<Option<S::Item>, String>
+where
+    S: futures_util::Stream + Unpin,
+{
+    match tokio::time::timeout(idle, stream.next()).await {
+        Ok(item) => Ok(item),
+        Err(_) => Err(format!(
+            "模型响应超时：{} 秒内未收到新数据，请重试",
+            idle.as_secs()
+        )),
+    }
+}
+
+fn has_finish_reason(value: &Value) -> bool {
+    value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("finish_reason"))
+        .map(|reason| !reason.is_null())
+        .unwrap_or(false)
+}
+
+async fn execute_tool_with_timeout<F>(job: F) -> Result<String, String>
+where
+    F: FnOnce() -> String + Send + 'static,
+{
+    match tokio::time::timeout(
+        TOOL_EXEC_TIMEOUT,
+        tauri::async_runtime::spawn_blocking(job),
+    )
+    .await
+    {
+        Ok(result) => result.map_err(|e| format!("执行工具失败: {e}")),
+        Err(_) => Err(format!(
+            "工具执行超时（{} 秒），已中断本次操作",
+            TOOL_EXEC_TIMEOUT.as_secs()
+        )),
+    }
+}
+
 fn system_prompt(now: Option<&str>) -> String {
     let now = now.unwrap_or("未知");
     format!(
@@ -79,7 +126,26 @@ fn system_prompt(now: Option<&str>) -> String {
 
 #[tauri::command]
 pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), String> {
-    let cfg = settings::read(&app)?;
+    let sid = request.stream_id.clone();
+    let started = Instant::now();
+    let result = chat_stream_inner(&app, request).await;
+    let tool_calls = result.as_ref().map(|count| *count).unwrap_or(0);
+
+    // 无论成功还是失败都发送结束事件，避免前端一直停在“正在处理”。
+    let _ = app.emit(
+        "chat:done",
+        json!({
+            "streamId": sid,
+            "seconds": (started.elapsed().as_millis() as f64 / 1000.0 * 10.0).round() / 10.0,
+            "toolCalls": tool_calls,
+        }),
+    );
+    budget::cleanup_session(&sid);
+    result.map(|_| ())
+}
+
+async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usize, String> {
+    let cfg = settings::read(app)?;
     if cfg.api_key.trim().is_empty() {
         return Err("请先在设置中填写 API Key".to_string());
     }
@@ -101,7 +167,6 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
         .map_err(|e| e.to_string())?;
 
     let sid = request.stream_id.clone();
-    let started = Instant::now();
     let mut system = system_prompt(request.now.as_deref());
     system.push_str("\n\n");
     system.push_str(&crate::skills::index_prompt(&cfg.disabled_skills));
@@ -146,7 +211,11 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
         let mut buf = String::new();
         let mut stream = resp.bytes_stream();
 
-        'stream: while let Some(chunk) = stream.next().await {
+        'stream: loop {
+            let chunk = match next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT).await? {
+                Some(chunk) => chunk,
+                None => break 'stream,
+            };
             let chunk = chunk.map_err(|e| format!("读取流式响应失败: {e}"))?;
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(pos) = buf.find('\n') {
@@ -200,19 +269,14 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
                         }
                     }
                 }
+                if has_finish_reason(&value) {
+                    break 'stream;
+                }
             }
         }
 
         if calls.is_empty() {
-            let _ = app.emit(
-                "chat:done",
-                json!({
-                    "streamId": sid,
-                    "seconds": (started.elapsed().as_millis() as f64 / 1000.0 * 10.0).round() / 10.0,
-                    "toolCalls": tool_count,
-                }),
-            );
-            return Ok(());
+            return Ok(tool_count);
         }
 
         for (i, call) in calls.iter_mut().enumerate() {
@@ -274,24 +338,23 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
 
             // 记录工具调用
             if let Ok(status) = budget::record_tool_call(&sid) {
-                budget::emit_status(&app, &status);
+                budget::emit_status(app, &status);
                 if status.exceeded {
-                    budget::emit_exceeded(&app, &status);
+                    budget::emit_exceeded(app, &status);
                 }
             }
 
             let output = if crate::guard::needs_guard(&name) {
                 let label = tool_label(&name);
-                match crate::guard::request_guard(&app, &name, &label, &args_for_worker).await {
+                match crate::guard::request_guard(app, &name, &label, &args_for_worker).await {
                     Ok(response) if response.allowed => {
                         let cfg_for_worker = cfg.clone();
                         let name_for_worker = name.clone();
                         let args_for_worker2 = args_for_worker.clone();
-                        tauri::async_runtime::spawn_blocking(move || {
+                        execute_tool_with_timeout(move || {
                             crate::skills::execute(&name_for_worker, &args_for_worker2, &cfg_for_worker)
                         })
-                        .await
-                        .map_err(|e| format!("执行工具失败: {e}"))?
+                        .await?
                     }
                     Ok(response) => match response.reason {
                         Some(reason) if !reason.trim().is_empty() => {
@@ -305,11 +368,10 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
                 let cfg_for_worker = cfg.clone();
                 let name_for_worker = name.clone();
                 let args_for_worker2 = args_for_worker.clone();
-                tauri::async_runtime::spawn_blocking(move || {
+                execute_tool_with_timeout(move || {
                     crate::skills::execute(&name_for_worker, &args_for_worker2, &cfg_for_worker)
                 })
-                .await
-                .map_err(|e| format!("执行工具失败: {e}"))?
+                .await?
             };
 
             let parsed = serde_json::from_str::<Value>(&output).ok();
@@ -341,8 +403,20 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
         }
     }
 
-    // 清理预算会话
-    budget::cleanup_session(&sid);
-
     Err("工具调用轮次过多，已中断".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_finish_reason() {
+        assert!(has_finish_reason(&json!({
+            "choices": [{ "finish_reason": "stop" }]
+        })));
+        assert!(!has_finish_reason(&json!({
+            "choices": [{ "finish_reason": null }]
+        })));
+    }
 }
