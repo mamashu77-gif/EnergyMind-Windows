@@ -2,6 +2,12 @@
 
 一个跑在 Windows 桌面上的 AI 工作助手，前端 React 19 + TypeScript，桌面壳与本地能力层使用 Tauri 2 + Rust。
 
+## 品牌图标
+
+桌面图标以 `E` 为主体：玉石绿代表新能源与稳定，琥珀弧代表日出、增长和能量，青色节点代表 AI 连接与协作。图标做了 16/24/32/48/64/128/256 px 多尺寸适配，保证在 Windows 桌面和任务栏中仍然清晰。
+
+图标源文件位于 `public/energymind.svg`，Windows 图标资源由 `scripts/generate_app_icons.py` 生成到 `src-tauri/icons/`。
+
 ## 功能
 
 - 多轮对话：对接任意 OpenAI 兼容接口，支持流式输出与 Markdown 渲染

@@ -874,7 +874,7 @@ export default function App() {
       <div className="body">
         <aside className="sidebar">
           <div className="brand">
-            <span className="brand-mark">H</span>
+            <img className="brand-mark" src="/energymind.svg" alt="" />
             <span className="brand-name">EnergyMind</span>
           </div>
 

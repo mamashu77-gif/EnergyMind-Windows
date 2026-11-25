@@ -40,7 +40,7 @@ input, textarea { font-family: inherit; border: none; outline: none; background:
 /* ---------- sidebar ---------- */
 .sidebar { width: 240px; flex: none; display: flex; flex-direction: column; background: var(--sidebar-bg); color: var(--sidebar-text); }
 .brand { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; }
-.brand-mark { width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; background: var(--accent); color: #fff; border-radius: 6px; font-weight: 700; font-size: 13px; }
+.brand-mark { width: 24px; height: 24px; display: block; border-radius: 6px; object-fit: contain; }
 .brand-name { font-weight: 600; font-size: 15px; }
 .search { display: flex; align-items: center; gap: 8px; margin: 0 12px 10px; padding: 6px 10px; background: var(--sidebar-hover); border-radius: 6px; color: var(--sidebar-muted); }
 .search input { flex: 1; font-size: 13px; color: var(--sidebar-text); }
