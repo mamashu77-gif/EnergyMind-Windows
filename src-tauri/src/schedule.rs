@@ -72,6 +72,26 @@ fn run_schtasks(args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn parse_energy_mind_tasks(output: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix('"') else {
+            continue;
+        };
+        let Some(end) = rest.find('"') else {
+            continue;
+        };
+        let name = &rest[..end];
+        if (name.starts_with("\\EnergyMind\\") || name.starts_with("EnergyMind\\"))
+            && !names.iter().any(|existing| existing == name)
+        {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
 pub fn execute(name: &str, args: &Value) -> String {
     match name {
         "schedule_create_task" => {
@@ -126,22 +146,16 @@ pub fn execute(name: &str, args: &Value) -> String {
         }
         
         "schedule_list_tasks" => {
-            match run_schtasks(&["/Query", "/TN", "EnergyMind", "/FO", "LIST"]) {
+            match run_schtasks(&["/Query", "/FO", "CSV", "/NH"]) {
                 Ok(output) => {
-                    // 解析输出，提取任务信息
-                    let tasks: Vec<Value> = output.lines()
-                        .filter(|line| line.contains("TaskName") || line.contains("任务名"))
-                        .map(|line| {
-                            let name = line.split_whitespace().last().unwrap_or("").to_string();
-                            json!({ "name": name })
-                        })
+                    let tasks: Vec<Value> = parse_energy_mind_tasks(&output)
+                        .into_iter()
+                        .map(|name| json!({ "name": name }))
                         .collect();
-                    
                     json!({
                         "ok": true,
                         "count": tasks.len(),
                         "tasks": tasks,
-                        "raw_output": output
                     }).to_string()
                 }
                 Err(e) => json!({ "ok": false, "error": e }).to_string(),
@@ -168,5 +182,24 @@ pub fn execute(name: &str, args: &Value) -> String {
         }
         
         other => json!({ "ok": false, "error": format!("未知工具: {other}") }).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_only_energy_mind_tasks_without_duplicates() {
+        let output = concat!(
+            "\"\\Microsoft\\EdgeUpdate\",\"2026/11/26 5:52:52\",\"Ready\"\n",
+            "\"\\EnergyMind\\日报\",\"2026/11/26 9:00:00\",\"Ready\"\n",
+            "\"\\EnergyMind\\周报\",\"2026/11/27 9:00:00\",\"Ready\"\n",
+            "\"\\EnergyMind\\日报\",\"2026/11/26 9:00:00\",\"Ready\"\n",
+        );
+        assert_eq!(
+            parse_energy_mind_tasks(output),
+            vec!["\\EnergyMind\\日报".to_string(), "\\EnergyMind\\周报".to_string()]
+        );
     }
 }
