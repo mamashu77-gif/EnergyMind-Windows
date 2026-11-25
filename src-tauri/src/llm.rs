@@ -44,6 +44,8 @@ fn tool_label(name: &str) -> String {
         "schedule_delete_task" => "删除定时任务",
         "files_write_file" => "写入文件",
         "files_edit_file" => "编辑文件",
+        "skill_read" => "读取技能",
+        "skill_save" => "保存技能",
         _ => name,
     }
     .to_string()
@@ -100,9 +102,12 @@ pub async fn chat_stream(app: AppHandle, request: ChatRequest) -> Result<(), Str
 
     let sid = request.stream_id.clone();
     let started = Instant::now();
+    let mut system = system_prompt(request.now.as_deref());
+    system.push_str("\n\n");
+    system.push_str(&crate::skills::index_prompt(&cfg.disabled_skills));
     let mut messages: Vec<Value> = vec![json!({
         "role": "system",
-        "content": system_prompt(request.now.as_deref()),
+        "content": system,
     })];
     for m in &request.messages {
         if m.content.trim().is_empty() {

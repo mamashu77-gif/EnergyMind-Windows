@@ -13,6 +13,7 @@ mod organize;
 mod runner;
 mod mcp;
 mod schedule;
+mod skill_store;
 mod sync;
 mod vision;
 mod scripts;
@@ -43,6 +44,8 @@ pub fn run() {
             settings::save_settings,
             settings::get_available_models,
             skills::list_skills,
+            skills::skill_versions,
+            skills::restore_skill_version,
             llm::chat_stream,
             open_file,
             guard::respond_guard,

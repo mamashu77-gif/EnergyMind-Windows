@@ -8,6 +8,10 @@ pub struct DynamicSkill {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub version: String,
+    pub triggers: Vec<String>,
+    pub declared_tools: Vec<String>,
+    pub source: String,
     pub tools: Vec<DynamicTool>,
     pub detail: Option<String>,
     pub path: PathBuf,
@@ -31,57 +35,87 @@ pub enum ScriptType {
     Batch,
 }
 
-fn skills_dir() -> PathBuf {
+pub fn skills_root() -> PathBuf {
+    if let Ok(dir) = std::env::var("ENERGYMIND_SKILLS_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
     let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(home)
         .join(".EnergyMind")
         .join("skills")
 }
 
-fn parse_skill_md(path: &PathBuf) -> Option<(String, String, Option<String>)> {
-    let content = std::fs::read_to_string(path).ok()?;
-    
-    // 解析 YAML frontmatter
-    let mut name = String::new();
-    let mut description = String::new();
-    let mut in_frontmatter = false;
+#[derive(Debug, Default)]
+pub struct ParsedSkill {
+    pub id: Option<String>,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub triggers: Vec<String>,
+    pub tools: Vec<String>,
+    pub detail: String,
+}
+
+pub fn parse_list(value: &str) -> Vec<String> {
+    value
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(|c| c == ',' || c == '，')
+        .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+pub fn parse_skill(content: &str) -> Option<ParsedSkill> {
+    let mut lines = content.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+
+    let mut parsed = ParsedSkill {
+        version: "1.0.0".to_string(),
+        ..Default::default()
+    };
+    let mut in_frontmatter = true;
     let mut detail_lines = Vec::new();
-    let mut in_detail = false;
-    
-    for line in content.lines() {
-        if line == "---" {
-            if !in_frontmatter {
-                in_frontmatter = true;
-                continue;
-            } else {
-                in_frontmatter = false;
-                in_detail = true;
-                continue;
-            }
-        }
-        
+
+    for line in lines {
         if in_frontmatter {
-            if line.starts_with("name:") {
-                name = line.trim_start_matches("name:").trim().to_string();
-            } else if line.starts_with("description:") {
-                description = line.trim_start_matches("description:").trim().to_string();
+            if line.trim() == "---" {
+                in_frontmatter = false;
+                continue;
             }
-        } else if in_detail {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let value = value.trim().trim_matches('"');
+            match key.trim() {
+                "id" => parsed.id = Some(value.to_string()),
+                "name" => parsed.name = value.to_string(),
+                "description" => parsed.description = value.to_string(),
+                "version" => {
+                    if !value.is_empty() {
+                        parsed.version = value.to_string();
+                    }
+                }
+                "triggers" => parsed.triggers = parse_list(value),
+                "tools" => parsed.tools = parse_list(value),
+                _ => {}
+            }
+        } else {
             detail_lines.push(line);
         }
     }
-    
-    if name.is_empty() {
+
+    if parsed.name.is_empty() {
         return None;
     }
-    
-    let detail = if detail_lines.is_empty() {
-        None
-    } else {
-        Some(detail_lines.join("\n"))
-    };
-    
-    Some((name, description, detail))
+
+    parsed.detail = detail_lines.join("\n").trim().to_string();
+    Some(parsed)
 }
 
 fn detect_script_type(path: &PathBuf) -> Option<ScriptType> {
@@ -94,42 +128,42 @@ fn detect_script_type(path: &PathBuf) -> Option<ScriptType> {
     }
 }
 
-pub fn load_dynamic_skills() -> Vec<DynamicSkill> {
-    let dir = skills_dir();
+fn scan_skills(dir: &PathBuf, source: &str, skills: &mut Vec<DynamicSkill>) {
     if !dir.exists() {
-        return Vec::new();
+        return;
     }
-    
-    let mut skills = Vec::new();
-    
-    // 遍历技能目录
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+
+    if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let skill_path = entry.path();
             if !skill_path.is_dir() {
                 continue;
             }
-            
-            let skill_id = skill_path.file_name()
+            if skill_path.file_name().and_then(|n| n.to_str()) == Some("team") {
+                continue;
+            }
+
+            let skill_id = skill_path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
-            
-            // 查找 SKILL.md
+
             let skill_md = skill_path.join("SKILL.md");
             if !skill_md.exists() {
                 continue;
             }
-            
-            // 解析 SKILL.md
-            let Some((name, description, detail)) = parse_skill_md(&skill_md) else {
+
+            let Some(parsed) = std::fs::read_to_string(&skill_md)
+                .ok()
+                .and_then(|content| parse_skill(&content))
+            else {
                 continue;
             };
-            
-            // 查找脚本文件
+
             let scripts_dir = skill_path.join("scripts");
             let mut tools = Vec::new();
-            
+
             if scripts_dir.exists() {
                 if let Ok(script_entries) = std::fs::read_dir(&scripts_dir) {
                     for script_entry in script_entries.flatten() {
@@ -137,21 +171,20 @@ pub fn load_dynamic_skills() -> Vec<DynamicSkill> {
                         if !script_path.is_file() {
                             continue;
                         }
-                        
+
                         let Some(script_type) = detect_script_type(&script_path) else {
                             continue;
                         };
-                        
-                        let tool_name = script_path.file_stem()
+
+                        let tool_name = script_path
+                            .file_stem()
                             .and_then(|n| n.to_str())
                             .unwrap_or("")
                             .to_string();
-                        
-                        // 从脚本文件生成工具定义
-                        // 这里简化处理，实际应该解析脚本中的参数定义
+
                         tools.push(DynamicTool {
                             name: format!("{}_{}", skill_id, tool_name),
-                            description: format!("{} - {}", name, tool_name),
+                            description: format!("{} - {}", parsed.name, tool_name),
                             parameters: serde_json::json!({
                                 "type": "object",
                                 "properties": {},
@@ -162,19 +195,64 @@ pub fn load_dynamic_skills() -> Vec<DynamicSkill> {
                     }
                 }
             }
-            
+
             skills.push(DynamicSkill {
-                id: skill_id,
-                name,
-                description,
+                id: parsed.id.unwrap_or(skill_id),
+                name: parsed.name,
+                description: parsed.description,
+                version: parsed.version,
+                triggers: parsed.triggers,
+                declared_tools: parsed.tools,
+                source: source.to_string(),
                 tools,
-                detail,
+                detail: if parsed.detail.is_empty() {
+                    None
+                } else {
+                    Some(parsed.detail)
+                },
                 path: skill_path,
             });
         }
     }
-    
+}
+
+pub fn load_dynamic_skills() -> Vec<DynamicSkill> {
+    let dir = skills_root();
+    let mut skills = Vec::new();
+    scan_skills(&dir, "local", &mut skills);
+    scan_skills(&dir.join("team"), "team", &mut skills);
     skills
+}
+
+pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
+    let mut defs = Vec::new();
+    for skill in load_dynamic_skills() {
+        if disabled.iter().any(|id| id == &skill.id) {
+            continue;
+        }
+        for tool in &skill.tools {
+            defs.push(serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": format!("[{}] {}", skill.name, tool.description),
+                    "parameters": tool.parameters,
+                }
+            }));
+        }
+    }
+    defs
+}
+
+pub fn find_tool(name: &str) -> Option<DynamicTool> {
+    for skill in load_dynamic_skills() {
+        for tool in skill.tools {
+            if tool.name == name {
+                return Some(tool);
+            }
+        }
+    }
+    None
 }
 
 pub fn execute_dynamic_tool(tool: &DynamicTool, args: &Value) -> String {

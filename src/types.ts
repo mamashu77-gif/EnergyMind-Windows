@@ -42,6 +42,9 @@ export type SkillInfo = {
   description: string;
   tools: string[];
   detail?: string;
+  version?: string;
+  source?: string;
+  triggers?: string[];
 };
 
 export type GuardRequest = {

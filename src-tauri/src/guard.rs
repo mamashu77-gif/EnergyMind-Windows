@@ -23,6 +23,7 @@ const GUARDED_TOOLS: &[&str] = &[
     "mcp_add_server",
     "mcp_remove_server",
     "sync_import_data",
+    "skill_save",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ pub fn init() {
 }
 
 pub fn needs_guard(tool_name: &str) -> bool {
-    GUARDED_TOOLS.contains(&tool_name)
+    GUARDED_TOOLS.contains(&tool_name) || crate::dynamic_skills::find_tool(tool_name).is_some()
 }
 
 pub async fn request_guard(

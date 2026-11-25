@@ -347,6 +347,70 @@ function SkillActionPanel({
   );
 }
 
+function SkillVersions({
+  skillId,
+  current,
+  onRestored,
+}: {
+  skillId: string;
+  current?: string;
+  onRestored: () => void;
+}) {
+  const [versions, setVersions] = useState<string[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    invoke<string[]>("skill_versions", { id: skillId })
+      .then(setVersions)
+      .catch(() => setVersions([]));
+  }, [skillId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (versions.length <= 1) return null;
+
+  const restore = async (version: string) => {
+    if (version === current) return;
+    setBusy(version);
+    setError(null);
+    try {
+      await invoke<string>("restore_skill_version", { id: skillId, version });
+      load();
+      onRestored();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="skill-block">
+      <h3>版本历史</h3>
+      <div className="skill-version-list">
+        {versions.map((version) => {
+          const isCurrent = version === current;
+          return (
+            <button
+              key={version}
+              className={`skill-version${isCurrent ? " current" : ""}`}
+              disabled={busy !== null || isCurrent}
+              onClick={() => void restore(version)}
+            >
+              v{version}
+              {isCurrent ? " · 当前" : busy === version ? " · 恢复中" : " · 恢复"}
+            </button>
+          );
+        })}
+      </div>
+      {error && <p className="form-error">{error}</p>}
+    </div>
+  );
+}
+
 export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(loadConversations);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -604,12 +668,16 @@ export default function App() {
     [settings.disabledSkills, toggleSkill],
   );
 
-  useEffect(() => {
+  const loadSkills = useCallback(() => {
     if (!isTauri()) return;
     invoke<SkillInfo[]>("list_skills")
       .then(setSkills)
       .catch(() => setSkills([]));
-    
+  }, []);
+
+  useEffect(() => {
+    loadSkills();
+
     // Fetch available models from gateway (dynamic, supports new models)
     invoke<string[]>("get_available_models")
       .then((models) => {
@@ -618,7 +686,11 @@ export default function App() {
       .catch(() => {
         setAvailableModels(FALLBACK_MODELS);
       });
-  }, []);
+  }, [loadSkills]);
+
+  useEffect(() => {
+    if (view === "skills") loadSkills();
+  }, [view, loadSkills]);
 
   // 网关模型 ID 区分大小写：已保存的模型若不在网关列表中，自动纠正为可用模型
   useEffect(() => {
@@ -899,6 +971,7 @@ export default function App() {
               <div className="skill-list-head">
                 <strong>技能</strong>
                 <span>共 {skills.length} 个 · 拖动可排序</span>
+                <span>对话里说「把刚才的流程保存为技能」即可沉淀</span>
               </div>
               <div className="skill-list-scroll">
                 {orderedSkills.map((skill) => {
@@ -956,6 +1029,9 @@ export default function App() {
                         <strong>{skill.name}</strong>
                         <span className="skill-row-desc">{skill.description}</span>
                       </span>
+                      {skill.source && skill.source !== "builtin" && (
+                        <span className="skill-row-meta">v{skill.version}</span>
+                      )}
                       <span className={enabled ? "skill-row-state on" : "skill-row-state"}>
                         {enabled ? "启用" : "停用"}
                       </span>
@@ -973,6 +1049,17 @@ export default function App() {
                     <div className="skill-detail-title">
                       <h2>{activeSkill.name}</h2>
                       <p>{activeSkill.description}</p>
+                      <p className="skill-detail-meta">
+                        {activeSkill.source === "team"
+                          ? "团队技能"
+                          : activeSkill.source === "builtin"
+                            ? "内置技能"
+                            : "本地技能"}
+                        {activeSkill.version ? ` · v${activeSkill.version}` : ""}
+                        {activeSkill.triggers?.length
+                          ? ` · 触发词：${activeSkill.triggers.join("、")}`
+                          : ""}
+                      </p>
                     </div>
                     <button
                       className={activeSkillEnabled ? "skill-toggle-btn on" : "skill-toggle-btn"}
@@ -981,6 +1068,14 @@ export default function App() {
                       {activeSkillEnabled ? "已启用" : "已停用"}
                     </button>
                   </header>
+
+                  {activeSkill.source && activeSkill.source !== "builtin" && (
+                    <SkillVersions
+                      skillId={activeSkill.id}
+                      current={activeSkill.version}
+                      onRestored={loadSkills}
+                    />
+                  )}
 
                   {activeSkill.id === "mail" && !activeSkillEnabled && (
                     <p className="skills-hint">预留：先配置 Outlook 账号再开启</p>

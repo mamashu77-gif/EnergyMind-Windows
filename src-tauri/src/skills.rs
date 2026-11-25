@@ -11,6 +11,9 @@ pub struct SkillInfo {
     pub description: String,
     pub tools: Vec<String>,
     pub detail: Option<String>,
+    pub version: String,
+    pub source: String,
+    pub triggers: Vec<String>,
 }
 
 fn skill(id: &str, name: &str, description: &str, tools: &[&str], detail: Option<&str>) -> SkillInfo {
@@ -20,6 +23,9 @@ fn skill(id: &str, name: &str, description: &str, tools: &[&str], detail: Option
         description: description.to_string(),
         tools: tools.iter().map(|tool| tool.to_string()).collect(),
         detail: detail.map(|s| s.to_string()),
+        version: "1.0.0".to_string(),
+        source: "builtin".to_string(),
+        triggers: Vec::new(),
     }
 }
 
@@ -283,9 +289,11 @@ pub fn list() -> Vec<SkillInfo> {
 ## 工具说明
 - `files_list_directory`：列出指定目录的文件和子目录
 - `files_read_file`：读取文本文件内容（限制 100KB）
+- `files_write_file`：写入文本文件（需要用户确认）
+- `files_edit_file`：查找并替换文件内容（需要用户确认）
 
 ## 安全限制
-- 只能读取，不能写入或删除
+- 写入和编辑前必须经用户确认
 - 读取文件大小限制 100KB
 - 二进制文件返回提示而非内容
 
@@ -331,6 +339,49 @@ pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
     if !disabled.iter().any(|id| id == "files") {
         tools.extend(files::tool_definitions());
     }
+    tools.push(serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "skill_read",
+            "description": "读取一个技能的完整说明、步骤、报告模板和版本列表。执行技能前必须先调用，不要凭记忆编造流程。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "技能 ID" }
+                },
+                "required": ["id"]
+            }
+        }
+    }));
+    tools.push(serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "skill_save",
+            "description": "把本次对话中形成的可复用流程保存为技能。当用户说“把刚才的流程保存为技能”时调用。需要用户确认。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "可选，技能 ID，小写字母/数字/连字符" },
+                    "name": { "type": "string", "description": "技能名称" },
+                    "description": { "type": "string", "description": "一句话说明技能用途和适用场景" },
+                    "triggers": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "触发词，例如：投诉、客诉"
+                    },
+                    "steps": { "type": "string", "description": "可复用的操作步骤，Markdown，含检查项和注意事项" },
+                    "template": { "type": "string", "description": "可选，报告/交付物模板 Markdown" },
+                    "tools": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "执行该技能需要用到的工具名"
+                    }
+                },
+                "required": ["name", "description", "steps"]
+            }
+        }
+    }));
+    tools.extend(dynamic_skills::tool_definitions(disabled));
     tools
 }
 
@@ -354,11 +405,69 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
     } else if name.starts_with("sync_") {
         sync::execute(name, args)
     } else if name.starts_with("files_") {
-        if name == "files_list_directory" || name == "files_read_file" {
-            files::execute(name, args)
-        } else {
+        if name == "files_preview_organize" || name == "files_apply_organize" {
             organize::execute(name, args)
+        } else {
+            files::execute(name, args)
         }
+    } else if name == "skill_read" {
+        let id = args.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if id.is_empty() {
+            serde_json::json!({ "ok": false, "error": "需要 id 参数" }).to_string()
+        } else {
+            match crate::skill_store::read_skill(id) {
+                Ok(skill) => serde_json::json!({
+                    "ok": true,
+                    "id": skill.id,
+                    "name": skill.name,
+                    "version": skill.version,
+                    "description": skill.description,
+                    "triggers": skill.triggers,
+                    "instructions": skill.instructions,
+                    "references": skill.references,
+                    "versions": skill.versions,
+                })
+                .to_string(),
+                Err(local_error) => match list().into_iter().find(|skill| skill.id == id) {
+                    Some(skill) => serde_json::json!({
+                        "ok": true,
+                        "id": skill.id,
+                        "name": skill.name,
+                        "version": skill.version,
+                        "description": skill.description,
+                        "triggers": skill.triggers,
+                        "instructions": skill.detail.unwrap_or_default(),
+                        "references": [],
+                        "versions": [],
+                        "tools": skill.tools,
+                    })
+                    .to_string(),
+                    None => serde_json::json!({ "ok": false, "error": local_error }).to_string(),
+                },
+            }
+        }
+    } else if name == "skill_save" {
+        match serde_json::from_value::<crate::skill_store::SkillDraft>(args.clone()) {
+            Ok(draft) => match crate::skill_store::save_skill(&draft) {
+                Ok(saved) => serde_json::json!({
+                    "ok": true,
+                    "id": saved.id,
+                    "version": saved.version,
+                    "path": saved.path,
+                    "created": saved.created,
+                    "message": format!("技能已保存（v{}），下次可直接复用", saved.version),
+                })
+                .to_string(),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+            },
+            Err(e) => serde_json::json!({
+                "ok": false,
+                "error": format!("参数不合法: {e}"),
+            })
+            .to_string(),
+        }
+    } else if let Some(tool) = dynamic_skills::find_tool(name) {
+        dynamic_skills::execute_dynamic_tool(&tool, args)
     } else {
         format!("未知工具: {name}")
     }
@@ -366,7 +475,7 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
 
 #[tauri::command]
 pub fn list_skills() -> Vec<SkillInfo> {
-    list()
+    list_with_dynamic()
 }
 
 pub fn list_with_dynamic() -> Vec<SkillInfo> {
@@ -381,8 +490,134 @@ pub fn list_with_dynamic() -> Vec<SkillInfo> {
             description: ds.description,
             tools: ds.tools.iter().map(|t| t.name.clone()).collect(),
             detail: ds.detail,
+            version: ds.version,
+            source: ds.source,
+            triggers: ds.triggers,
         });
     }
     
     skills
+}
+
+#[tauri::command]
+pub fn skill_versions(id: String) -> Vec<String> {
+    crate::skill_store::skill_versions(&id)
+}
+
+#[tauri::command]
+pub fn restore_skill_version(id: String, version: String) -> Result<String, String> {
+    crate::skill_store::restore_skill_version(&id, &version).map(|saved| saved.version)
+}
+
+fn short(text: &str, limit: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= limit {
+        return trimmed.to_string();
+    }
+    let head: String = trimmed.chars().take(limit).collect();
+    format!("{head}…")
+}
+
+pub fn index_prompt(disabled: &[String]) -> String {
+    let mut out = String::from("## 技能使用\n");
+    out.push_str(
+        "执行已有技能前，先调用 skill_read(id) 读取完整步骤、模板和约束，再按步骤执行；不要凭记忆编造流程。\n",
+    );
+
+    let skills = list_with_dynamic();
+    let enabled: Vec<&SkillInfo> = skills
+        .iter()
+        .filter(|s| !disabled.iter().any(|id| id == &s.id))
+        .collect();
+    if !enabled.is_empty() {
+        out.push_str("\n可用技能：\n");
+        for skill in enabled.iter().take(30) {
+            let triggers = if skill.triggers.is_empty() {
+                String::new()
+            } else {
+                format!("；触发词：{}", skill.triggers.join("、"))
+            };
+            out.push_str(&format!(
+                "- {} | {} | {}{}\n",
+                skill.id,
+                skill.name,
+                short(&skill.description, 80),
+                triggers
+            ));
+        }
+    }
+
+    out.push_str(
+        "\n当用户要求把本次流程保存为技能时，调用 skill_save，参数包括 name、description、triggers、steps、template、tools。steps 要写成下次可直接执行的步骤，template 写成报告模板 Markdown。\n",
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "energymind-test-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn dynamic_skill_should_be_listed_and_exposed() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let root = temp_dir("skills");
+        let skill_dir = root.join("complaint-handling");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: 投诉处理\nversion: 1.0.0\ndescription: 处理客户投诉并输出核对报告\ntriggers: 投诉,客诉\n---\n\n## 步骤\n1. 记录投诉\n2. 核对模板\n",
+        )
+        .unwrap();
+
+        unsafe { std::env::set_var("ENERGYMIND_SKILLS_DIR", &root) };
+        let skills = list_with_dynamic();
+        let names: Vec<&str> = skills.iter().map(|s| s.id.as_str()).collect();
+        assert!(
+            names.contains(&"complaint-handling"),
+            "dynamic skill not listed: {names:?}"
+        );
+
+        let defs = tool_definitions(&[]);
+        assert!(
+            defs.iter()
+                .any(|d| d["function"]["name"] == "skill_read"),
+            "skill_read tool is missing"
+        );
+        let prompt = index_prompt(&[]);
+        assert!(prompt.contains("complaint-handling"));
+        assert!(prompt.contains("投诉"));
+
+        unsafe { std::env::remove_var("ENERGYMIND_SKILLS_DIR") };
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn files_write_file_should_route_to_files_module() {
+        let dir = temp_dir("route");
+        let file = dir.join("a.txt");
+        let out = execute(
+            "files_write_file",
+            &serde_json::json!({
+                "path": file.to_string_lossy(),
+                "content": "hello"
+            }),
+            &Settings::default(),
+        );
+        assert!(!out.contains("未知工具"), "wrong route: {out}");
+        assert!(file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
