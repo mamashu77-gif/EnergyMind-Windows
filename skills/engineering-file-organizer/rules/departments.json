@@ -1,0 +1,263 @@
+{
+  "version": 1,
+  "design_directories": [
+    {
+      "name_regex": "^SCH&PCB$",
+      "target": "SCH&PCB"
+    }
+  ],
+  "required_directories": [
+    {
+      "label": "SCH&PCB 设计目录",
+      "name_regex": "^SCH&PCB$"
+    }
+  ],
+  "required_groups": [
+    {
+      "label": "BOM",
+      "rules": ["bom"]
+    },
+    {
+      "label": "坐标文件",
+      "rules": ["pick_place"]
+    },
+    {
+      "label": "结构图 DXF",
+      "rules": ["dxf"]
+    },
+    {
+      "label": "Gerber",
+      "rules": ["gerber_archive", "gerber_files"]
+    },
+    {
+      "label": "丝印",
+      "rules": ["silkscreen"]
+    },
+    {
+      "label": "PCB PDF",
+      "rules": ["pcb_pdf"]
+    },
+    {
+      "label": "原理图 PDF",
+      "rules": ["sch_pdf"]
+    },
+    {
+      "label": "SCH 认证",
+      "rules": ["sch_cert"]
+    },
+    {
+      "label": "工艺说明",
+      "rules": ["process_note"]
+    },
+    {
+      "label": "规格书封面",
+      "rules": ["spec_cover"]
+    },
+    {
+      "label": "规格书 PDF",
+      "rules": ["spec_pdf"]
+    }
+  ],
+  "rules": [
+    {
+      "id": "bom",
+      "description": "BOM 表格，按完整板卡名输出。",
+      "match": {
+        "ext": [".xls", ".xlsx"]
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/BOM",
+          "name": "{full}{ext}"
+        }
+      ]
+    },
+    {
+      "id": "pick_place",
+      "description": "Pick Place 坐标文件，保留原文件名。",
+      "match": {
+        "ext": [".txt"],
+        "name_regex": "^Pick Place for .+\\.txt$"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/PCBA试做资料/坐标",
+          "name": "{original}"
+        }
+      ]
+    },
+    {
+      "id": "dxf",
+      "description": "结构图 DXF，改为完整板卡名。",
+      "match": {
+        "ext": [".dxf"]
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/DXF",
+          "name": "{full}{ext}"
+        }
+      ]
+    },
+    {
+      "id": "gerber_archive",
+      "description": "Gerber 压缩包，进入 PCBA 试做和 PCB 打样两个目录。",
+      "match": {
+        "ext": [".rar", ".zip", ".7z"],
+        "name_regex": "gbr|gerber"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/PCBA试做资料/GBR",
+          "name": "{full}_GBR{ext}"
+        },
+        {
+          "folder": "工程文件/PCB打样",
+          "name": "{full}_GBR{ext}"
+        }
+      ]
+    },
+    {
+      "id": "gerber_files",
+      "description": "未压缩的 Gerber/钻孔文件，递归发现并保留原名。",
+      "match": {
+        "ext": [
+          ".gbr",
+          ".gtl",
+          ".gbl",
+          ".gts",
+          ".gbs",
+          ".gto",
+          ".gbo",
+          ".gko",
+          ".drl",
+          ".nc",
+          ".excellon"
+        ]
+      },
+      "targets": [
+        {
+          "folder": "工程文件/PCBA试做资料/GBR",
+          "name": "{original}"
+        },
+        {
+          "folder": "工程文件/PCB打样",
+          "name": "{original}"
+        }
+      ]
+    },
+    {
+      "id": "silkscreen",
+      "description": "丝印 PDF，加完整板卡名前缀。",
+      "match": {
+        "ext": [".pdf"],
+        "name_regex": "丝印|silk"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/PCBA试做资料/丝印",
+          "name": "{prefixed_full}"
+        }
+      ]
+    },
+    {
+      "id": "sch_cert",
+      "description": "SCH 认证 PDF，加完整板卡名前缀。",
+      "match": {
+        "ext": [".pdf"],
+        "name_regex": "^SCH认证\\.pdf$|sch.*认证"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/认证",
+          "name": "{prefixed_full}"
+        }
+      ]
+    },
+    {
+      "id": "pcb_pdf",
+      "description": "PCB PDF，进入 PDF 和认证两个目录。",
+      "match": {
+        "ext": [".pdf"],
+        "name_regex": "^PCB\\.pdf$"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/PDF",
+          "name": "{prefixed_full}"
+        },
+        {
+          "folder": "工程文件/认证",
+          "name": "{prefixed_full}"
+        }
+      ]
+    },
+    {
+      "id": "sch_pdf",
+      "description": "原理图 PDF，加完整板卡名前缀。",
+      "match": {
+        "ext": [".pdf"],
+        "name_regex": "^SCH\\.pdf$"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/PDF",
+          "name": "{prefixed_full}"
+        }
+      ]
+    },
+    {
+      "id": "process_note",
+      "description": "工艺说明，统一为板卡简称 + 工艺说明。",
+      "match": {
+        "ext": [".txt"],
+        "name_regex": "工艺说明"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/PCB打样",
+          "name": "{short}工艺说明{ext}"
+        }
+      ]
+    },
+    {
+      "id": "spec_cover",
+      "description": "规格书封面，加物料编码前缀。",
+      "match": {
+        "ext": [".doc", ".docx"],
+        "name_regex": "规格书"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/TO DCC",
+          "name": "{code} {original}"
+        }
+      ]
+    },
+    {
+      "id": "spec_pdf",
+      "description": "规格书 PDF，加物料编码前缀。",
+      "match": {
+        "ext": [".pdf"],
+        "name_regex": "规格书"
+      },
+      "max": 1,
+      "targets": [
+        {
+          "folder": "工程文件/TO DCC",
+          "name": "{code} {original}"
+        }
+      ]
+    }
+  ]
+}

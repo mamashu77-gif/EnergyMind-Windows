@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 
+pub const ORGANIZER_BUNDLE_ID: &str = "engineering-file-organizer";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DynamicSkill {
@@ -261,7 +263,7 @@ pub fn find_organizer_script() -> Option<PathBuf> {
         if !script.is_file() {
             continue;
         }
-        if skill.id == "engineering-file-organizer" {
+        if skill.id == ORGANIZER_BUNDLE_ID {
             return Some(script);
         }
         if fallback.is_none() && skill.path.join("rules").join("departments.json").is_file() {
@@ -271,10 +273,12 @@ pub fn find_organizer_script() -> Option<PathBuf> {
     fallback
 }
 
-pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
+pub fn tool_definitions_except(disabled: &[String], hidden: &[String]) -> Vec<Value> {
     let mut defs = Vec::new();
     for skill in load_dynamic_skills() {
-        if disabled.iter().any(|id| id == &skill.id) {
+        if disabled.iter().any(|id| id == &skill.id)
+            || hidden.iter().any(|id| id == &skill.id)
+        {
             continue;
         }
         for tool in &skill.tools {

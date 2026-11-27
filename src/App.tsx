@@ -23,6 +23,7 @@ const DEFAULT_SETTINGS: Settings = {
   model: "local-model",
   larkCli: "lark-cli",
   disabledSkills: ["mail"],
+  maxToolRounds: 12,
 };
 
 const SUGGESTIONS = [
@@ -728,8 +729,12 @@ export default function App() {
       setActiveSkillId(
         result.id === "engineering-file-organizer" ? "organizer" : result.id,
       );
+      const displayName =
+        result.id === "engineering-file-organizer"
+          ? "工程文件整理（PCB/PCBA 发板资料）"
+          : result.name;
       setSkillImportNotice(
-        `${result.replaced ? "已更新" : "已导入"}「${result.name}」（${result.id}，v${result.version}）`,
+        `${result.replaced ? "已更新" : "已导入"}「${displayName}」（${result.id}，v${result.version}）`,
       );
     } catch (error) {
       setSkillImportError(
@@ -868,7 +873,7 @@ export default function App() {
           streaming: false,
           error: "响应超时，请重试",
         }));
-      }, 5 * 60 * 1000);
+      }, 8 * 60 * 1000);
 
       try {
         await invoke("chat_stream", {
@@ -915,7 +920,11 @@ export default function App() {
   );
 
   const saveSettings = async (next: Settings) => {
-    const payload = { ...next, larkCli: next.larkCli.trim() || "lark-cli" };
+    const payload = {
+      ...next,
+      larkCli: next.larkCli.trim() || "lark-cli",
+      maxToolRounds: Math.min(30, Math.max(1, Math.round(next.maxToolRounds ?? 12))),
+    };
     setSavingSettings(true);
     setSettingsError(undefined);
     try {

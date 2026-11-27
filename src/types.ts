@@ -34,6 +34,7 @@ export type Settings = {
   accessToken?: string;
   larkAppId?: string;
   larkAppSecret?: string;
+  maxToolRounds?: number;
 };
 
 export type SkillInfo = {

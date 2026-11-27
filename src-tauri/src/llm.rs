@@ -89,6 +89,88 @@ fn has_finish_reason(value: &Value) -> bool {
         .unwrap_or(false)
 }
 
+fn tool_message(id: &str, content: &str) -> Value {
+    json!({ "role": "tool", "tool_call_id": id, "content": content })
+}
+
+fn tool_error_output(error: String) -> String {
+    json!({ "ok": false, "error": error }).to_string()
+}
+
+fn budget_exceeded_output(error: &str) -> String {
+    json!({ "ok": false, "error": format!("预算超限: {error}") }).to_string()
+}
+
+fn final_answer_body(model: &str, messages: &[Value], tools: Vec<Value>) -> Value {
+    let mut final_messages = messages.to_vec();
+    final_messages.push(json!({
+        "role": "user",
+        "content": "工具调用轮次已达上限。请不要再调用任何工具，直接基于已有的工具结果给出最终答复；缺失的信息请明确说明，不要编造。"
+    }));
+
+    let mut body = json!({
+        "model": model,
+        "messages": final_messages,
+        "stream": false,
+    });
+    if !tools.is_empty() {
+        body["tools"] = Value::Array(tools);
+        body["tool_choice"] = Value::String("none".to_string());
+    }
+    body
+}
+
+async fn synthesize_final_answer(
+    app: &AppHandle,
+    client: &reqwest::Client,
+    url: &str,
+    cfg: &settings::Settings,
+    messages: &[Value],
+    sid: &str,
+) -> Result<(), String> {
+    let tools = crate::skills::tool_definitions(&cfg.disabled_skills);
+    let body = final_answer_body(cfg.model.trim(), messages, tools);
+
+    let resp = client
+        .post(url)
+        .bearer_auth(cfg.api_key.trim())
+        .timeout(Duration::from_secs(120))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("生成最终总结失败: {e}"))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "生成最终总结失败: 模型接口返回 {status}: {}",
+            slice(text.trim(), 400)
+        ));
+    }
+
+    let value: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析最终总结失败: {e}"))?;
+    let text = value["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim();
+    if text.is_empty() {
+        return Err("工具调用轮次已达上限，但模型未返回总结，请缩短问题后重试".to_string());
+    }
+
+    let _ = app.emit(
+        "chat:delta",
+        json!({
+            "streamId": sid,
+            "text": format!("（工具调用轮次已达上限，以下基于已获取的信息总结）\n\n{text}"),
+        }),
+    );
+    Ok(())
+}
+
 async fn execute_tool_with_timeout<F>(job: F) -> Result<String, String>
 where
     F: FnOnce() -> String + Send + 'static,
@@ -169,6 +251,7 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
 
     let sid = request.stream_id.clone();
     let mut system = system_prompt(request.now.as_deref());
+    system.push_str("\n\n工具调用轮次有限，请合并同类查询并尽量在同一轮并行调用；同一接口失败后不要反复重试超过一次。");
     system.push_str("\n\n");
     system.push_str(&crate::skills::index_prompt(&cfg.disabled_skills));
     let mut messages: Vec<Value> = vec![json!({
@@ -183,8 +266,10 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
     }
 
     let mut tool_count: usize = 0;
+    let max_rounds = cfg.max_tool_rounds.clamp(1, 30);
+    let mut budget_exhausted = false;
 
-    for _round in 0..6 {
+    for _round in 0..max_rounds {
         let body = json!({
             "model": cfg.model.trim(),
             "messages": messages,
@@ -325,15 +410,18 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
 
             // 检查预算
             if let Err(e) = budget::check_budget(&sid) {
+                budget_exhausted = true;
+                let output = budget_exceeded_output(&e);
                 let _ = app.emit(
                     "chat:tool_result",
                     json!({
                         "streamId": sid,
                         "id": call.id,
                         "ok": false,
-                        "output": format!("预算超限: {}", e),
+                        "output": output,
                     }),
                 );
+                messages.push(tool_message(&call.id, &output));
                 continue;
             }
 
@@ -355,7 +443,8 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
                         execute_tool_with_timeout(move || {
                             crate::skills::execute(&name_for_worker, &args_for_worker2, &cfg_for_worker)
                         })
-                        .await?
+                        .await
+                        .unwrap_or_else(tool_error_output)
                     }
                     Ok(response) => match response.reason {
                         Some(reason) if !reason.trim().is_empty() => {
@@ -363,7 +452,7 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
                         }
                         _ => "用户拒绝执行此操作".to_string(),
                     },
-                    Err(e) => format!("安全确认失败，操作未执行：{e}"),
+                    Err(e) => tool_error_output(format!("安全确认失败，操作未执行：{e}")),
                 }
             } else {
                 let cfg_for_worker = cfg.clone();
@@ -372,7 +461,8 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
                 execute_tool_with_timeout(move || {
                     crate::skills::execute(&name_for_worker, &args_for_worker2, &cfg_for_worker)
                 })
-                .await?
+                .await
+                .unwrap_or_else(tool_error_output)
             };
 
             let parsed = serde_json::from_str::<Value>(&output).ok();
@@ -396,15 +486,16 @@ async fn chat_stream_inner(app: &AppHandle, request: ChatRequest) -> Result<usiz
                 }),
             );
 
-            messages.push(json!({
-                "role": "tool",
-                "tool_call_id": call.id,
-                "content": output,
-            }));
+            messages.push(tool_message(&call.id, &output));
+        }
+
+        if budget_exhausted {
+            break;
         }
     }
 
-    Err("工具调用轮次过多，已中断".to_string())
+    synthesize_final_answer(app, &client, &url, &cfg, &messages, &sid).await?;
+    Ok(tool_count)
 }
 
 #[cfg(test)]
@@ -419,5 +510,31 @@ mod tests {
         assert!(!has_finish_reason(&json!({
             "choices": [{ "finish_reason": null }]
         })));
+    }
+
+    #[test]
+    fn final_answer_turn_disables_tools() {
+        let messages = vec![json!({ "role": "user", "content": "写一份总结" })];
+        let body = final_answer_body(
+            "test-model",
+            &messages,
+            vec![json!({ "type": "function", "function": { "name": "lark_search_messages" } })],
+        );
+
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["tool_choice"], "none");
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(body["messages"][1]["role"], "user");
+    }
+
+    #[test]
+    fn budget_exceeded_round_still_replies_to_every_tool_call() {
+        let output = budget_exceeded_output("300 秒");
+        assert_eq!(serde_json::from_str::<Value>(&output).unwrap()["ok"], false);
+
+        let message = tool_message("call_1", &output);
+        assert_eq!(message["role"], "tool");
+        assert_eq!(message["tool_call_id"], "call_1");
+        assert_eq!(message["content"], output);
     }
 }

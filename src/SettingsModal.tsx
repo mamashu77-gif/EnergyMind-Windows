@@ -96,6 +96,22 @@ export function SettingsModal({
             <span className="field-hint">留空自动查找，飞书日历和消息通过它读取</span>
           </label>
 
+          <label className="field">
+            <span className="field-label">最大工具轮次</span>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={form.maxToolRounds ?? 12}
+              onChange={(event) =>
+                setForm({ ...form, maxToolRounds: Number(event.target.value) })
+              }
+            />
+            <span className="field-hint">
+              复杂任务建议 12-20；达到上限后会停止调用工具并强制总结已有结果
+            </span>
+          </label>
+
           {error && <p className="form-error">{error}</p>}
         </div>
         <footer className="modal-foot">

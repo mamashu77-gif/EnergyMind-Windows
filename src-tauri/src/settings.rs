@@ -68,6 +68,10 @@ fn default_disabled_skills() -> Vec<String> {
     vec!["mail".to_string()]
 }
 
+fn default_max_tool_rounds() -> usize {
+    12
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -87,6 +91,8 @@ pub struct Settings {
     pub lark_app_id: String,
     #[serde(default)]
     pub lark_app_secret: String,
+    #[serde(default = "default_max_tool_rounds")]
+    pub max_tool_rounds: usize,
 }
 
 
@@ -127,6 +133,7 @@ impl Default for Settings {
             access_token: String::new(),
             lark_app_id: String::new(),
             lark_app_secret: String::new(),
+            max_tool_rounds: default_max_tool_rounds(),
         }
     }
 }
@@ -188,5 +195,30 @@ pub async fn get_available_models(app: tauri::AppHandle) -> Result<Vec<String>, 
             // If fetch fails, return default list
             Ok(fallback_models())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_max_tool_rounds_supports_multistep_skills() {
+        assert_eq!(Settings::default().max_tool_rounds, 12);
+    }
+
+    #[test]
+    fn missing_max_tool_rounds_uses_default() {
+        let settings: Settings = serde_json::from_str(
+            r#"{
+                "baseUrl": "https://api.example.com/v1",
+                "apiKey": "test",
+                "model": "test-model",
+                "larkCli": "lark-cli",
+                "disabledSkills": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(settings.max_tool_rounds, 12);
     }
 }

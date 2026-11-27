@@ -53,6 +53,12 @@
 - 本地技能目录：`%USERPROFILE%\.EnergyMind\skills\<id>\`
 - 团队技能目录：`%USERPROFILE%\.EnergyMind\skills\team\<id>\`（预留为只读同步区）
 
+### 工程文件整理
+
+- 技能面板只显示一个 `organizer`；实际实现来自 `%USERPROFILE%\.EnergyMind\skills\engineering-file-organizer` 完整包（`SKILL.md`、`rules/`、`scripts/`、`tests/`）。
+- `organizer` 与 `engineering-file-organizer` 两个 id 都会读取同一份技能说明和版本历史，不再分别展示。
+- 旧的独立 `organizer` 副本可归档到 `%USERPROFILE%\.EnergyMind\skills-backup\`，不要重新放回 `skills\` 目录。
+
 ### 安全约定
 
 - `skill_save` 和脚本类工具执行前都需要用户确认。
@@ -118,6 +124,12 @@ npm run tauri dev     # 开发模式
 npm run build         # 只构建前端
 npm run tauri build   # 打包安装程序
 ```
+
+## 安装与使用
+
+- 面向非技术同事的安装与使用指南：[docs/WINDOWS_USER_GUIDE.md](docs/WINDOWS_USER_GUIDE.md)
+- 生成可打印的 Word 指南：`python scripts/build_windows_guide.py docs/WINDOWS_USER_GUIDE.md release/EnergyMind-Windows-使用指南.docx`
+- 发布包目录：`release/`（安装包、免安装版、完整 ZIP、SHA256、技能包）
 
 ## 配置
 

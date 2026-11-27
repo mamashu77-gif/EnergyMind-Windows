@@ -3,7 +3,9 @@ use crate::{charts, dynamic_skills, files, lark, lark_docs, mail, mcp, office, o
 use serde::Serialize;
 use serde_json::Value;
 
-const ORGANIZER_BUNDLE_ID: &str = "engineering-file-organizer";
+use crate::dynamic_skills::ORGANIZER_BUNDLE_ID;
+
+const ORGANIZER_DISPLAY_NAME: &str = "工程文件整理（PCB/PCBA 发板资料）";
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -404,7 +406,15 @@ pub fn tool_definitions(disabled: &[String]) -> Vec<Value> {
             }
         }
     }));
-    tools.extend(dynamic_skills::tool_definitions(disabled));
+    let hidden_dynamic_ids: Vec<String> = list()
+        .into_iter()
+        .map(|skill| skill.id)
+        .chain(std::iter::once(ORGANIZER_BUNDLE_ID.to_string()))
+        .collect();
+    tools.extend(dynamic_skills::tool_definitions_except(
+        disabled,
+        &hidden_dynamic_ids,
+    ));
     tools
 }
 
@@ -437,7 +447,7 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
         let id = args.get("id").and_then(Value::as_str).unwrap_or("").trim();
         if id.is_empty() {
             serde_json::json!({ "ok": false, "error": "需要 id 参数" }).to_string()
-        } else if id == "organizer" {
+        } else if id == "organizer" || id == ORGANIZER_BUNDLE_ID {
             if let Some(bundle) = dynamic_skills::load_dynamic_skills()
                 .into_iter()
                 .find(|skill| skill.id == ORGANIZER_BUNDLE_ID)
@@ -446,7 +456,7 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
                 serde_json::json!({
                     "ok": true,
                     "id": "organizer",
-                    "name": bundle.name,
+                    "name": ORGANIZER_DISPLAY_NAME,
                     "version": bundle.version,
                     "description": bundle.description,
                     "triggers": bundle.triggers,
@@ -456,7 +466,7 @@ pub fn execute(name: &str, args: &Value, settings: &Settings) -> String {
                     "tools": ["files_preview_organize", "files_apply_organize"],
                 })
                 .to_string()
-            } else if let Some(skill) = list().into_iter().find(|skill| skill.id == id) {
+            } else if let Some(skill) = list().into_iter().find(|skill| skill.id == "organizer") {
                 serde_json::json!({
                     "ok": true,
                     "id": skill.id,
@@ -575,11 +585,16 @@ pub fn list_with_dynamic() -> Vec<SkillInfo> {
     for ds in dynamic_skills::load_dynamic_skills() {
         if ds.id == ORGANIZER_BUNDLE_ID {
             if let Some(organizer) = skills.iter_mut().find(|skill| skill.id == "organizer") {
-                organizer.name = ds.name;
+                organizer.name = ORGANIZER_DISPLAY_NAME.to_string();
                 organizer.description = ds.description;
                 organizer.detail = ds.detail;
                 organizer.version = ds.version;
+                organizer.source = ds.source;
                 organizer.triggers = ds.triggers;
+                organizer.tools = vec![
+                    "files_preview_organize".to_string(),
+                    "files_apply_organize".to_string(),
+                ];
                 continue;
             }
         }
@@ -603,12 +618,22 @@ pub fn list_with_dynamic() -> Vec<SkillInfo> {
 
 #[tauri::command]
 pub fn skill_versions(id: String) -> Vec<String> {
-    crate::skill_store::skill_versions(&id)
+    let target = if id == "organizer" {
+        ORGANIZER_BUNDLE_ID
+    } else {
+        id.as_str()
+    };
+    crate::skill_store::skill_versions(target)
 }
 
 #[tauri::command]
 pub fn restore_skill_version(id: String, version: String) -> Result<String, String> {
-    crate::skill_store::restore_skill_version(&id, &version).map(|saved| saved.version)
+    let target = if id == "organizer" {
+        ORGANIZER_BUNDLE_ID
+    } else {
+        id.as_str()
+    };
+    crate::skill_store::restore_skill_version(target, &version).map(|saved| saved.version)
 }
 
 #[tauri::command]
@@ -691,11 +716,13 @@ mod tests {
         let root = temp_dir("skills");
         let skill_dir = root.join("complaint-handling");
         std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::create_dir_all(skill_dir.join("scripts")).unwrap();
         std::fs::write(
             skill_dir.join("SKILL.md"),
             "---\nname: 投诉处理\nversion: 1.0.0\ndescription: 处理客户投诉并输出核对报告\ntriggers: 投诉,客诉\n---\n\n## 步骤\n1. 记录投诉\n2. 核对模板\n",
         )
         .unwrap();
+        std::fs::write(skill_dir.join("scripts/handle.py"), "print('ok')").unwrap();
 
         unsafe { std::env::set_var("ENERGYMIND_SKILLS_DIR", &root) };
         let skills = list_with_dynamic();
@@ -710,6 +737,20 @@ mod tests {
             defs.iter()
                 .any(|d| d["function"]["name"] == "skill_read"),
             "skill_read tool is missing"
+        );
+        assert!(
+            defs.iter()
+                .any(|d| d["function"]["name"] == "complaint-handling_handle"),
+            "ordinary dynamic script tool should stay exposed"
+        );
+        assert_eq!(
+            execute(
+                "complaint-handling_handle",
+                &serde_json::json!({}),
+                &Settings::default(),
+            )
+            .trim(),
+            "ok"
         );
         let prompt = index_prompt(&[]);
         assert!(prompt.contains("complaint-handling"));
@@ -735,20 +776,39 @@ mod tests {
         let bundle = root.join(ORGANIZER_BUNDLE_ID);
         std::fs::create_dir_all(bundle.join("scripts")).unwrap();
         std::fs::create_dir_all(bundle.join("rules")).unwrap();
+        std::fs::create_dir_all(bundle.join("references")).unwrap();
         std::fs::write(
             bundle.join("SKILL.md"),
             "---\nid: engineering-file-organizer\nname: 工程文件整理包\nversion: 2.0.0\ndescription: 新版规则\n---\n新版规则：支持全角括号和 zip。\n",
         )
         .unwrap();
-        std::fs::write(bundle.join("scripts/organize.py"), "print('ok')").unwrap();
+        std::fs::write(
+            bundle.join("scripts/organize.py"),
+            "import json, sys\nprint(json.dumps({'argv': sys.argv[1:]}, ensure_ascii=False))",
+        )
+        .unwrap();
         std::fs::write(bundle.join("rules/departments.json"), "{\"rules\":[]}").unwrap();
+        std::fs::write(
+            bundle.join("references/report-template.md"),
+            "# 整理报告\n",
+        )
+        .unwrap();
 
         unsafe { std::env::set_var("ENERGYMIND_SKILLS_DIR", &root) };
         let skills = list_with_dynamic();
         let organizers: Vec<&SkillInfo> = skills.iter().filter(|s| s.id == "organizer").collect();
         assert_eq!(organizers.len(), 1, "organizer should not be duplicated");
+        assert_eq!(organizers[0].name, ORGANIZER_DISPLAY_NAME);
         assert_eq!(organizers[0].version, "2.0.0");
+        assert_eq!(organizers[0].source, "local");
         assert!(organizers[0].description.contains("新版规则"));
+        assert_eq!(
+            organizers[0].tools,
+            vec![
+                "files_preview_organize".to_string(),
+                "files_apply_organize".to_string()
+            ]
+        );
         assert!(!skills.iter().any(|s| s.id == ORGANIZER_BUNDLE_ID));
         assert!(dynamic_skills::find_organizer_script().is_some());
 
@@ -758,15 +818,108 @@ mod tests {
             &Settings::default(),
         );
         assert!(read.contains("全角括号和 zip"), "unexpected skill_read: {read}");
+        let read_json: Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(read_json["id"], "organizer");
+        assert_eq!(read_json["name"], ORGANIZER_DISPLAY_NAME);
+        assert_eq!(read_json["version"], "2.0.0");
+        assert_eq!(read_json["references"][0]["name"], "report-template.md");
+        assert!(read_json["references"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("整理报告"));
+
+        let read_bundle = execute(
+            "skill_read",
+            &serde_json::json!({ "id": ORGANIZER_BUNDLE_ID }),
+            &Settings::default(),
+        );
+        let read_bundle_json: Value = serde_json::from_str(&read_bundle).unwrap();
+        assert_eq!(read_bundle_json["id"], "organizer");
+        assert_eq!(read_bundle_json["name"], ORGANIZER_DISPLAY_NAME);
+
+        let versions = skill_versions("organizer".to_string());
+        assert_eq!(versions, vec!["2.0.0".to_string()]);
+        assert_eq!(
+            restore_skill_version("organizer".to_string(), "2.0.0".to_string()).unwrap(),
+            "2.0.0"
+        );
 
         let defs = tool_definitions(&[]);
-        let dynamic_tool = defs
-            .iter()
-            .find(|d| d["function"]["name"] == "engineering-file-organizer_organize")
-            .expect("dynamic organizer tool missing");
+        assert!(
+            !defs
+                .iter()
+                .any(|d| d["function"]["name"] == "engineering-file-organizer_organize"),
+            "duplicate organizer tool should stay hidden"
+        );
+        let count_tool = |name: &str| {
+            defs.iter()
+                .filter(|d| d["function"]["name"] == name)
+                .count()
+        };
+        assert_eq!(count_tool("files_preview_organize"), 1);
+        assert_eq!(count_tool("files_apply_organize"), 1);
+
+        let disabled = tool_definitions(&["organizer".to_string()]);
+        assert!(
+            !disabled
+                .iter()
+                .any(|d| d["function"]["name"] == "files_preview_organize"),
+            "disabling organizer should hide preview tool"
+        );
+        assert!(
+            !disabled
+                .iter()
+                .any(|d| d["function"]["name"] == "files_apply_organize"),
+            "disabling organizer should hide apply tool"
+        );
+
+        let preview: Value = serde_json::from_str(&execute(
+            "files_preview_organize",
+            &serde_json::json!({
+                "source": "C:\\source",
+                "output": "C:\\output"
+            }),
+            &Settings::default(),
+        ))
+        .unwrap();
         assert_eq!(
-            dynamic_tool["function"]["parameters"]["required"][0],
-            "source"
+            preview["argv"],
+            serde_json::json!(["C:\\source", "C:\\output"])
+        );
+
+        let apply: Value = serde_json::from_str(&execute(
+            "files_apply_organize",
+            &serde_json::json!({
+                "source": "C:\\source",
+                "output": "C:\\output"
+            }),
+            &Settings::default(),
+        ))
+        .unwrap();
+        assert_eq!(
+            apply["argv"],
+            serde_json::json!(["C:\\source", "C:\\output", "--apply"])
+        );
+
+        let legacy: Value = serde_json::from_str(&execute(
+            "engineering-file-organizer_organize",
+            &serde_json::json!({
+                "source": "C:\\source",
+                "output": "C:\\output",
+                "apply": true,
+                "strict": true
+            }),
+            &Settings::default(),
+        ))
+        .unwrap();
+        assert_eq!(
+            legacy["argv"],
+            serde_json::json!([
+                "C:\\source",
+                "C:\\output",
+                "--apply",
+                "--strict"
+            ])
         );
 
         unsafe { std::env::remove_var("ENERGYMIND_SKILLS_DIR") };
