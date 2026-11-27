@@ -2,6 +2,11 @@
 
 一个跑在 Windows 桌面上的 AI 工作助手，前端 React 19 + TypeScript，桌面壳与本地能力层使用 Tauri 2 + Rust。
 
+## 下载
+
+- [Windows 0.1.1 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.1)
+- [Gitee 仓库](https://gitee.com/mashu77/energy-mind)
+
 ## 品牌图标
 
 桌面图标以 `E` 为主体：玉石绿代表新能源与稳定，琥珀弧代表日出、增长和能量，青色节点代表 AI 连接与协作。图标做了 16/24/32/48/64/128/256 px 多尺寸适配，保证在 Windows 桌面和任务栏中仍然清晰。
