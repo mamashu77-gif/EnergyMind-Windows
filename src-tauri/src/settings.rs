@@ -13,9 +13,8 @@ fn default_model() -> String {
 fn fallback_models() -> Vec<String> {
     vec![
         "local-model".to_string(),
-        "DeepSeek-V4.1-Flash-1017".to_string(),
-        "deepseek-v4.1-flash".to_string(),
-        "Kimi_K3".to_string(),
+        "model-a".to_string(),
+        "model-b".to_string(),
     ]
 }
 

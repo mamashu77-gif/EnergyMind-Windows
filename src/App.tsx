@@ -34,9 +34,8 @@ const SUGGESTIONS = [
 
 const FALLBACK_MODELS = [
   "local-model",
-  "DeepSeek-V4.1-Flash-1017",
-  "deepseek-v4.1-flash",
-  "Kimi_K3",
+  "model-a",
+  "model-b",
 ];
 
 const TOOL_LABELS: Record<string, string> = {

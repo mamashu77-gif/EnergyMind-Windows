@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -123,7 +124,23 @@ def build(markdown_path: Path, output_path: Path) -> None:
         index += 1
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    document.save(output_path)
+    temp_path = output_path.with_suffix(".tmp")
+    document.save(temp_path)
+    output_path.unlink(missing_ok=True)
+    subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"Copy-Item -LiteralPath '{temp_path}' -Destination '{output_path}' -Force",
+        ],
+        check=True,
+    )
+    temp_path.unlink()
+    if output_path.read_bytes()[:2] != b"PK":
+        raise RuntimeError(
+            "生成的 Word 文件不是有效的 docx，可能被 DLP 加密；请检查目标目录或改用 ZIP 分发"
+        )
 
 
 def main() -> int:

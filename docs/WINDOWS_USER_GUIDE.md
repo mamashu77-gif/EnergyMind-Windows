@@ -38,7 +38,7 @@ EnergyMind 是一个运行在 Windows 桌面上的 AI 工作助手。你可以�
 
 - Base URL：模型网关地址，例如 `https://api.example.com/v1`
 - API Key：你的模型账号密钥
-- 模型名称：从下拉列表选择，例如 `Kimi_K3`、`DeepSeek-V4.1-Flash-1017`
+- 模型名称：从下拉列表选择；列表为空时联系管理员开通
 
 如果不知道这三项，请先联系 IT / 管理员，不要自己猜。
 

@@ -3,9 +3,8 @@ import type { Settings } from "./types";
 
 export const MODEL_LABELS: Record<string, string> = {
   "local-model": "本地模型（无额度限制）",
-  "DeepSeek-V4.1-Flash-1017": "DeepSeek-V4.1-Flash-1017",
-  "deepseek-v4.1-flash": "deepseek-v4.1-flash",
-  Kimi_K3: "Kimi K3",
+  "model-a": "示例模型 A",
+  "model-b": "示例模型 B",
 };
 
 export function SettingsModal({
