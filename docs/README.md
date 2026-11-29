@@ -11,6 +11,7 @@
 | `FIX_TICKETS.md` | 启动类问题修复工单（单实例、文件工具） |
 | `UNALIGNED_REPORT.md` | 前后端链路复检报告与问题清单 |
 | `WINDOWS_USER_GUIDE.md` | Windows 版安装、配置、技能、常见问题与交付检查清单 |
+| `ENERGYMIND_使用说明.md` | 0.1.2 版功能说明、API Key 配置、飞书关联、技能使用方法与已知限制 |
 
 说明：
 

@@ -1,8 +1,8 @@
 # EnergyMind Windows 版安装与使用指南
 
-版本：0.1.1  
+版本：0.1.2  
 适用系统：Windows 10 / 11 64 位  
-更新日期：2026-11-27
+更新日期：2026-11-29
 
 ## 1. 先了解：EnergyMind 是什么
 
@@ -64,8 +64,8 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 
 ### 3.1 使用安装包（推荐）
 
-1. 解压 `EnergyMind_0.1.1_x64-win64.zip`。
-2. 双击 `EnergyMind_0.1.1_x64-setup.exe`。
+1. 解压 `EnergyMind_0.1.2_x64-win64.zip`。
+2. 双击 `EnergyMind_0.1.2_x64-setup.exe`。
 3. 如果 Windows 提示“Windows 已保护你的电脑”，点击“更多信息”，再点击“仍要运行”。
 4. 按向导完成安装。
 5. 从开始菜单打开 EnergyMind。
@@ -79,7 +79,7 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 如果 IT 要求校验文件完整性：
 
 ```powershell
-certutil -hashfile EnergyMind_0.1.1_x64-setup.exe SHA256
+certutil -hashfile EnergyMind_0.1.2_x64-setup.exe SHA256
 ```
 
 把输出结果和 `SHA256.txt` 中的值对比，一致才使用。
@@ -353,7 +353,7 @@ python -m pip install openpyxl python-docx python-pptx
 
 1. 退出 EnergyMind。
 2. 备份重要会话和生成的文件。
-3. 运行新版本 `EnergyMind_0.1.1_x64-setup.exe`。
+3. 运行新版本 `EnergyMind_0.1.2_x64-setup.exe`。
 4. 安装完成后重新打开。
 
 一般情况下，设置和会话会保留；如果公司要求干净升级，请先导出重要内容。
@@ -373,7 +373,7 @@ python -m pip install openpyxl python-docx python-pptx
 
 ## 12. 交付前检查清单
 
-- [ ] 已安装 EnergyMind 0.1.1
+- [ ] 已安装 EnergyMind 0.1.2
 - [ ] 已填写 Base URL、API Key、模型
 - [ ] 左下角显示“已就绪”
 - [ ] 已发一条简单消息并收到回复
