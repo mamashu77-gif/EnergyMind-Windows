@@ -119,7 +119,7 @@ class OrganizerTests(unittest.TestCase):
             for relative in expected:
                 self.assertTrue((base / relative).is_file(), relative)
 
-    def test_missing_required_file_blocks_without_copying(self):
+    def test_missing_required_file_outputs_rest_and_annotates_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = dict(A_FILES)
@@ -129,9 +129,49 @@ class OrganizerTests(unittest.TestCase):
 
             result = run_organizer(source, output, "--apply")
 
-            self.assertEqual(result.returncode, 2)
-            self.assertFalse(output.exists())
-            self.assertIn("原理图 PDF", result.stdout)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(result.stdout)
+            self.assertFalse(report["blocked"])
+            self.assertIn("原理图 PDF", report["missing"])
+            self.assertIn("原理图PDF", report["notice"])
+            self.assertEqual(
+                report["annotated_folders"], ["工程文件/PDF (缺原理图PDF)"]
+            )
+
+            base = output / A_FULL
+            self.assertTrue((base / "工程文件/BOM" / f"{A_FULL}.xls").is_file())
+            self.assertTrue((base / "工程文件/PDF (缺原理图PDF)" / f"{A_FULL}_PCB.PDF").is_file())
+            self.assertFalse((base / "工程文件/PDF").exists())
+
+    def test_missing_whole_dcc_group_creates_annotated_empty_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = dict(A_FILES)
+            del files["规格书 封面.doc"]
+            del files["规格书.pdf"]
+            source = build_fixture(root, A_MATERIAL, A_FULL, files)
+            output = root / "out"
+
+            result = run_organizer(source, output, "--apply")
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(result.stdout)
+            self.assertIn("规格书封面", report["missing"])
+            self.assertIn("规格书 PDF", report["missing"])
+            self.assertIn(
+                "工程文件/TO DCC (缺规格书封面、规格书PDF)",
+                report["annotated_folders"],
+            )
+            self.assertIn("规格书封面", report["notice"])
+            self.assertIn("规格书PDF", report["notice"])
+
+            placeholder = output / A_FULL / "工程文件/TO DCC (缺规格书封面、规格书PDF)"
+            self.assertTrue(placeholder.is_dir())
+            self.assertEqual(list(placeholder.iterdir()), [])
+            self.assertFalse((output / A_FULL / "工程文件/TO DCC").exists())
+            self.assertTrue(
+                (output / A_FULL / "工程文件/BOM" / f"{A_FULL}.xls").is_file()
+            )
 
     def test_unrecognized_file_is_reported_but_not_packaged(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Rule-based organizer for PCB release packages."""
+"""Rule-based organizer for PCB release packages.
+
+资料缺失不再阻断整批复制：按现有资料输出，并在对应叶子目录名后标注缺失项，
+例如 ``TO DCC (缺规格书封面、规格书 PDF)``。整组缺失、目录内没有任何文件时，
+仍创建带同样标注的空目录，让接收方直接看到缺口。
+"""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +17,8 @@ from pathlib import Path
 IGNORE_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 IGNORE_PREFIXES = ("~$", "._")
 TEMPLATE_RE = re.compile(r"\{([a-z_]+)\}")
+MISSING_PREFIX = "缺"
+MISSING_SEPARATOR = "、"
 
 
 def ignored(path: Path) -> bool:
@@ -82,6 +89,38 @@ def collect_files(board: Path, design_dirs):
                 if path.is_file() and not ignored(path):
                     files.append((path, path.relative_to(board)))
     return files
+
+
+def display_label(label: str) -> str:
+    """去掉中文与英文之间多余的空格，如 ``规格书 PDF`` → ``规格书PDF``。"""
+    return re.sub(r"(?<=[一-鿿])\s+(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])\s+(?=[一-鿿])", "", label)
+
+
+def annotate_folder(folder: str, labels) -> str:
+    """在叶子目录名后追加缺失标注，如 ``TO DCC (缺规格书封面、规格书PDF)``。"""
+    if not labels:
+        return folder
+    text = MISSING_SEPARATOR.join(display_label(label) for label in labels)
+    return f"{folder} ({MISSING_PREFIX}{text})"
+
+
+def rule_folders(rule, base_values: dict):
+    """按规则表的 targets 渲染出该规则会写入的目录，用于定位缺失标注位置。"""
+    folders = []
+    for target in rule["targets"]:
+        try:
+            folder = render(target.get("folder", ""), base_values)
+        except KeyError:
+            # 目录模板引用了文件级字段（如 {original}），无法在缺失判断阶段定位。
+            continue
+        if folder and folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+def annotated_folder(folder: str, folder_missing: dict) -> str:
+    labels = folder_missing.get(folder)
+    return annotate_folder(folder, labels) if labels else folder
 
 
 def main() -> int:
@@ -204,39 +243,29 @@ def main() -> int:
                 "prefixed_full": with_prefix(full, path.name),
             }
             for target in rule["targets"]:
-                folder = render(target.get("folder", ""), values)
-                name = render(target["name"], values)
                 plan.append(
                     {
                         "source": str(path),
-                        "destination": str(dst / full / folder / name),
+                        "destination": None,
                         "directory": False,
                         "rule": rule["id"],
                         "relative": relative.as_posix(),
+                        "folder": render(target.get("folder", ""), values),
+                        "name": render(target["name"], values),
                     }
                 )
 
     seen = set()
     unique_plan = []
     for operation in plan:
-        key = (operation["source"], operation["destination"])
+        key = (operation["source"], operation.get("folder"), operation.get("name"))
+        if operation["directory"]:
+            key = (operation["source"], operation["destination"])
         if key in seen:
             continue
         seen.add(key)
         unique_plan.append(operation)
     plan = unique_plan
-
-    destinations = {}
-    for operation in plan:
-        destination = operation["destination"]
-        destination_key = destination.casefold()
-        source = operation["source"]
-        if destination_key in destinations and destinations[destination_key][0] != source:
-            errors.append(
-                f"目标冲突: {destination} 同时来自 "
-                f"{destinations[destination_key][1]} 和 {source}"
-            )
-        destinations[destination_key] = (source, destination)
 
     missing = []
     for group in rules.get("required_groups", []):
@@ -250,10 +279,78 @@ def main() -> int:
         ):
             missing.append(required["label"])
 
+    base_values = {"full": full, "short": short, "code": code, "version": version}
+    folder_missing = {}
+    for group in rules.get("required_groups", []):
+        if group["label"] not in missing:
+            continue
+        for rule in rules["rules"]:
+            if rule["id"] not in group["rules"]:
+                continue
+            for folder in rule_folders(rule, base_values):
+                labels = folder_missing.setdefault(folder, [])
+                if group["label"] not in labels:
+                    labels.append(group["label"])
+
+    annotated = []
+    filled_folders = set()
+    for operation in plan:
+        if operation["directory"]:
+            continue
+        folder = operation["folder"]
+        filled_folders.add(folder)
+        marked = annotated_folder(folder, folder_missing)
+        if marked != folder:
+            annotated.append(marked)
+        operation["destination"] = str(dst / full / marked / operation["name"])
+        operation.pop("folder", None)
+        operation.pop("name", None)
+
+    # 整组缺失且目录内没有任何文件时，仍创建带标注的空目录，便于接收方看到缺口。
+    empty_folders = []
+    for folder in sorted(folder_missing):
+        if folder in filled_folders:
+            continue
+        marked = annotated_folder(folder, folder_missing)
+        annotated.append(marked)
+        empty_folders.append(marked)
+        plan.append(
+            {
+                "source": None,
+                "destination": str(dst / full / marked),
+                "directory": True,
+                "create_only": True,
+                "rule": "missing_group_placeholder",
+                "relative": marked,
+            }
+        )
+
+    annotated = sorted(set(annotated))
+
+    destinations = {}
+    for operation in plan:
+        destination = operation["destination"]
+        destination_key = destination.casefold()
+        source = operation["source"]
+        if destination_key in destinations and destinations[destination_key][0] != source:
+            errors.append(
+                f"目标冲突: {destination} 同时来自 "
+                f"{destinations[destination_key][1]} 和 {source}"
+            )
+        destinations[destination_key] = (source, destination)
+
     if args.strict and unrecognized:
         errors.append(f"存在未识别文件: {', '.join(unrecognized)}")
 
-    blocked = bool(errors or missing)
+    blocked = bool(errors)
+    if missing:
+        verb = "已按现有资料输出" if args.apply else "将按现有资料输出"
+        notice = f"资料不齐全，{verb}；缺少：{'、'.join(display_label(m) for m in missing)}。"
+        if annotated:
+            notice += f" 相关文件夹已标注：{'；'.join(annotated)}。"
+    else:
+        notice = "资料齐全。"
+
     report = {
         "mode": "apply" if args.apply else "preview",
         "board": {
@@ -270,6 +367,8 @@ def main() -> int:
         },
         "unrecognized": sorted(unrecognized),
         "missing": missing,
+        "annotated_folders": annotated,
+        "notice": notice,
         "errors": errors,
         "blocked": blocked,
     }
@@ -280,8 +379,11 @@ def main() -> int:
             print("预检未通过，未复制任何文件。", file=sys.stderr)
             return 2
         for operation in plan:
-            source = Path(operation["source"])
             destination = Path(operation["destination"])
+            if operation.get("create_only"):
+                destination.mkdir(parents=True, exist_ok=True)
+                continue
+            source = Path(operation["source"])
             destination.parent.mkdir(parents=True, exist_ok=True)
             if operation["directory"]:
                 shutil.copytree(
