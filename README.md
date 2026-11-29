@@ -4,7 +4,8 @@
 
 ## 下载
 
-- [Windows 0.1.1 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.1)
+- [Windows 0.1.2 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.2)
+- [0.1.2 使用说明：功能、API Key、飞书、技能](docs/ENERGYMIND_使用说明.md)
 - [Gitee 仓库](https://gitee.com/mashu77/energy-mind)
 
 ## 品牌图标
