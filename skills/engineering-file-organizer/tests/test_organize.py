@@ -173,6 +173,68 @@ class OrganizerTests(unittest.TestCase):
                 (output / A_FULL / "工程文件/BOM" / f"{A_FULL}.xls").is_file()
             )
 
+    def test_parent_folder_summarizes_when_two_or_more_children_missing(self):
+        """缺失涉及两个以上子目录时，上层 `工程文件` 汇总标注，避免漏看。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = dict(A_FILES)
+            del files["SCH.PDF"]
+            del files["SCH认证.PDF"]
+            source = build_fixture(root, A_MATERIAL, A_FULL, files)
+            output = root / "out"
+
+            result = run_organizer(source, output, "--apply")
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(result.stdout)
+            parents = [f for f in report["annotated_folders"] if f.startswith("工程文件 (")]
+            self.assertEqual(len(parents), 1, report["annotated_folders"])
+            self.assertIn("PDF", parents[0])
+            self.assertIn("认证", parents[0])
+
+    def test_no_folder_is_annotated_with_empty_missing_list(self):
+        """任何目录名都不能出现 `(缺)` 这种空标注。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = dict(A_FILES)
+            del files["SCH.PDF"]
+            del files["SCH认证.PDF"]
+            del files["规格书.pdf"]
+            del files["工艺说明.txt"]
+            source = build_fixture(root, A_MATERIAL, A_FULL, files)
+            output = root / "out"
+
+            result = run_organizer(source, output, "--apply")
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            for directory in (output / A_FULL).rglob("*"):
+                if directory.is_dir():
+                    self.assertNotIn("(缺)", directory.name, directory)
+            report = json.loads(result.stdout)
+            for folder in report["annotated_folders"]:
+                self.assertNotIn("(缺)", folder, report["annotated_folders"])
+
+    def test_deep_annotation_stays_within_windows_path_limit(self):
+        """标注目录叠加长板卡名后，绝对路径必须低于 260 字符。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 用最长板卡名之一，逼近路径上限。
+            long_full = (
+                "SPM 16-20KTL-HU IO Board(6L2OZ2mm 385X290mm)260904(AL1)"
+            )
+            long_material = "530.0178500（AL1）"
+            files = dict(B_FILES)
+            for key in ("SCH.PDF", "SCH认证.PDF", "规格书.pdf", "工艺说明.txt", "GBR.zip"):
+                files.pop(key, None)
+            source = build_fixture(root, long_material, long_full, files)
+            output = root / "out"
+
+            result = run_organizer(source, output, "--apply")
+
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            longest = max(len(str(p)) for p in (output / long_full).rglob("*"))
+            self.assertLess(longest, 260, longest)
+
     def test_unrecognized_file_is_reported_but_not_packaged(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -229,6 +291,52 @@ class OrganizerTests(unittest.TestCase):
             self.assertTrue((base / "工程文件/PCBA试做资料/GBR/top.gbr").is_file())
             self.assertTrue((base / "工程文件/PCB打样/top.gbr").is_file())
 
+
+    def test_copies_preserve_byte_content(self):
+        """复制后内容必须与源文件逐字节一致，不能因加密或编码被改写。"""
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = build_fixture(root, A_MATERIAL, A_FULL, A_FILES)
+            output = root / "out"
+
+            result = run_organizer(source, output, "--apply")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+            board = source / A_FULL
+            base = output / A_FULL
+            pairs = [
+                (board / "PCB.PDF", base / "工程文件/PDF" / f"{A_FULL}_PCB.PDF"),
+                (board / "SCH.PDF", base / "工程文件/PDF" / f"{A_FULL}_SCH.PDF"),
+                (board / "GBR.rar", base / "工程文件/PCB打样" / f"{A_FULL}_GBR.rar"),
+                (
+                    board / "SCH&PCB" / "demo.SchDoc",
+                    base / "SCH&PCB" / "demo.SchDoc",
+                ),
+            ]
+            for src_file, dst_file in pairs:
+                self.assertTrue(dst_file.is_file(), dst_file)
+                self.assertEqual(
+                    hashlib.sha256(src_file.read_bytes()).hexdigest(),
+                    hashlib.sha256(dst_file.read_bytes()).hexdigest(),
+                    src_file.name,
+                )
+
+    def test_no_staging_files_left_behind(self):
+        """复制过程使用的暂存文件必须清理干净。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = build_fixture(root, A_MATERIAL, A_FULL, A_FILES)
+            output = root / "out"
+
+            result = run_organizer(source, output, "--apply")
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+            leftovers = [
+                p for p in (output / A_FULL).rglob("*")
+                if p.is_file() and (p.name.startswith(".~") or p.suffix == ".tmp")
+            ]
+            self.assertEqual(leftovers, [])
 
 if __name__ == "__main__":
     unittest.main()

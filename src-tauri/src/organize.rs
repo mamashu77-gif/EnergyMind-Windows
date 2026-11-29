@@ -13,6 +13,9 @@ const SCRIPT: &str = r#"#!/usr/bin/env python3
 资料缺失不再阻断整批复制：按现有资料输出，并在对应叶子目录名后标注缺失项，
 例如 ``TO DCC (缺规格书封面、规格书 PDF)``。整组缺失、目录内没有任何文件时，
 仍创建带同样标注的空目录，让接收方直接看到缺口。
+
+复制优先使用 Windows 原生命令（robocopy + cmd move），避免企业加密软件把
+明文源文件重新加密成密文，导致文件发出去后打不开。
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -28,6 +32,7 @@ IGNORE_PREFIXES = ("~$", "._")
 TEMPLATE_RE = re.compile(r"\{([a-z_]+)\}")
 MISSING_PREFIX = "缺"
 MISSING_SEPARATOR = "、"
+MAX_FOLDER_NAME = 80
 
 
 def ignored(path: Path) -> bool:
@@ -107,10 +112,37 @@ def display_label(label: str) -> str:
 
 def annotate_folder(folder: str, labels) -> str:
     """在叶子目录名后追加缺失标注，如 ``TO DCC (缺规格书封面、规格书PDF)``。"""
-    if not labels:
+    cleaned = []
+    for label in labels:
+        label = display_label(str(label or "").strip())
+        if label and label not in cleaned:
+            cleaned.append(label)
+    # 过滤后为空说明没有可写的缺项，保持原名，不能生成 `认证 (缺)` 这种空标注。
+    if not cleaned:
         return folder
-    text = MISSING_SEPARATOR.join(display_label(label) for label in labels)
-    return f"{folder} ({MISSING_PREFIX}{text})"
+    return f"{folder} ({MISSING_PREFIX}{MISSING_SEPARATOR.join(cleaned)})"
+
+
+def summarize_children(prefix: str, folder_missing: dict):
+    """把 ``prefix`` 之下各级缺失汇总成「子目录名-具体缺项」的列表。"""
+    merged = {}
+    head = prefix.rstrip("/") + "/"
+    for child, labels in sorted(folder_missing.items()):
+        if not child.startswith(head):
+            continue
+        tail = child[len(head):]
+        if not tail:
+            continue
+        # 只汇总直接子目录，写成「子目录名-缺项」，避免父目录名过长。
+        child_name = tail.split("/")[0]
+        bucket = merged.setdefault(child_name, [])
+        for label in labels:
+            if label not in bucket:
+                bucket.append(label)
+    return [
+        f"{name}-{'、'.join(display_label(x) for x in labels)}"
+        for name, labels in merged.items()
+    ]
 
 
 def rule_folders(rule, base_values: dict):
@@ -127,9 +159,82 @@ def rule_folders(rule, base_values: dict):
     return folders
 
 
-def annotated_folder(folder: str, folder_missing: dict) -> str:
-    labels = folder_missing.get(folder)
-    return annotate_folder(folder, labels) if labels else folder
+def _run_quiet(command):
+    """静默执行外部命令，返回 (成功, stdout, stderr)。"""
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as exc:
+        return False, "", str(exc)
+    return result.returncode == 0, result.stdout or "", result.stderr or ""
+
+
+def copy_file_plain(source: Path, destination: Path) -> str:
+    """复制文件并尽量保证落盘为明文。
+
+    企业透明加密软件会把 Python 写入的文件重新加密；这类文件发给外部厂商
+    打不开。因此优先走 Windows 原生复制命令：robocopy 复制到暂存名，再用
+    cmd move 改成目标名，全程不经过 Python 的写入路径。任何一步失败时回退
+    到 shutil，保证功能不中断。
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    if sys.platform != "win32":
+        shutil.copy2(source, destination)
+        return "copy2"
+
+    staging = destination.parent / f".~{destination.name}.tmp"
+    copied = destination.parent / source.name
+    for leftover in (staging, copied):
+        if leftover.exists() and leftover != destination:
+            try:
+                leftover.unlink()
+            except OSError:
+                pass
+
+    # robocopy 用返回码表示结果：0-7 都属于成功（0 是无需复制）。
+    try:
+        result = subprocess.run(
+            [
+                "robocopy",
+                str(source.parent),
+                str(destination.parent),
+                source.name,
+                "/NJH", "/NJS", "/NP", "/NFL", "/NDL",
+                "/R:1", "/W:1",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        copied_ok = result.returncode < 8 and copied.is_file()
+    except OSError:
+        copied_ok = False
+
+    if copied_ok:
+        step1, _, _ = _run_quiet(["cmd.exe", "/C", "move", "/Y", str(copied), str(staging)])
+        if step1 and staging.is_file():
+            step2, _, _ = _run_quiet(
+                ["cmd.exe", "/C", "move", "/Y", str(staging), str(destination)]
+            )
+            if step2 and destination.is_file():
+                return "robocopy+move"
+
+    for leftover in (staging, copied):
+        try:
+            if leftover.exists() and leftover != destination:
+                leftover.unlink()
+        except OSError:
+            pass
+
+    shutil.copy2(source, destination)
+    return "copy2"
 
 
 def main() -> int:
@@ -301,16 +406,86 @@ def main() -> int:
                 if group["label"] not in labels:
                     labels.append(group["label"])
 
-    annotated = []
+    # 逐级构造「原目录路径 -> 新目录路径」映射。
+    # 1) 缺失所在的目录：在自身名字后追加缺项，如 `坐标 (缺坐标文件)`。
+    # 2) 顶层目录（如 `工程文件`）：缺失涉及两个及以上直接子目录时，
+    #    在顶层名字后汇总「子目录名-缺项」，让接收方打开前就看到缺口。
+    # 中间层级一律不改名，避免 Windows 路径超长导致复制失败。
+    seeds = {op["folder"] for op in plan if not op.get("directory") and op.get("folder")}
+    seeds |= set(folder_missing)
+    all_folders = set()
+    for seed in seeds:
+        parts = seed.split("/")
+        for depth in range(1, len(parts) + 1):
+            all_folders.add("/".join(parts[:depth]))
+
+    # 统计每个顶层目录下受影响的一级子目录，两个及以上才值得汇总标注。
+    affected = {}
+    for folder in folder_missing:
+        parts = folder.split("/")
+        if len(parts) >= 2:
+            affected.setdefault(parts[0], set()).add(parts[1])
+
+    # 目标文件里最长的文件名，用于估算最坏绝对路径长度。
+    longest_name = max(
+        (len(op.get("name") or "") for op in plan if op.get("name")),
+        default=0,
+    )
+    # Windows 单条路径上限 260，留出余量避免边界上失败。
+    path_budget = 250 - len(str(dst)) - len(full) - 1 - longest_name
+
+    def build_folder_map(summary_mode):
+        """summary_mode: full=子目录名+缺项，short=只列子目录名，none=不汇总。"""
+        mapping = {}
+        for path in sorted(all_folders, key=lambda name: (name.count("/"), name)):
+            parts = path.split("/")
+            name = parts[-1]
+            parent = "/".join(parts[:-1])
+            # 父目录名沿用已改写的结果，避免重复处理。
+            base = mapping.get(parent, parent)
+            new_name = name
+            labels = folder_missing.get(path)
+            if labels:
+                new_name = annotate_folder(name, labels)
+            elif len(parts) == 1 and summary_mode != "none":
+                entries = summarize_children(path, folder_missing)
+                if len(entries) >= 2:
+                    if summary_mode == "short":
+                        entries = [entry.split("-", 1)[0] for entry in entries]
+                    new_name = annotate_folder(name, entries)
+            mapping[path] = f"{base}/{new_name}" if base else new_name
+        return mapping
+
+    folder_map = build_folder_map("full")
+    for mode in ("short", "none"):
+        deepest = max(
+            (len(mapped) for mapped in folder_map.values()), default=0
+        )
+        if deepest <= path_budget:
+            break
+        folder_map = build_folder_map(mode)
+
+    # 报告里的展示形式：父目录用原名，只保留被改名的这一级的新名字，
+    # 避免把长前缀在每条记录里重复一遍。
+    changed = {}
+    for path, mapped in folder_map.items():
+        if mapped.split("/")[-1] != path.split("/")[-1]:
+            parent = path.rsplit("/", 1)[0] if "/" in path else ""
+            leaf = mapped.rsplit("/", 1)[-1]
+            changed[path] = f"{parent}/{leaf}" if parent else leaf
+
+    annotated = set()
     filled_folders = set()
     for operation in plan:
         if operation["directory"]:
             continue
         folder = operation["folder"]
         filled_folders.add(folder)
-        marked = annotated_folder(folder, folder_missing)
-        if marked != folder:
-            annotated.append(marked)
+        marked = folder_map.get(folder, folder)
+        for depth in range(1, len(folder.split("/")) + 1):
+            prefix_path = "/".join(folder.split("/")[:depth])
+            if prefix_path in changed:
+                annotated.add(changed[prefix_path])
         operation["destination"] = str(dst / full / marked / operation["name"])
         operation.pop("folder", None)
         operation.pop("name", None)
@@ -320,8 +495,11 @@ def main() -> int:
     for folder in sorted(folder_missing):
         if folder in filled_folders:
             continue
-        marked = annotated_folder(folder, folder_missing)
-        annotated.append(marked)
+        marked = folder_map.get(folder, folder)
+        for depth in range(1, len(folder.split("/")) + 1):
+            prefix_path = "/".join(folder.split("/")[:depth])
+            if prefix_path in changed:
+                annotated.add(changed[prefix_path])
         empty_folders.append(marked)
         plan.append(
             {
@@ -334,7 +512,7 @@ def main() -> int:
             }
         )
 
-    annotated = sorted(set(annotated))
+    annotated = sorted(annotated)
 
     destinations = {}
     for operation in plan:
@@ -387,21 +565,43 @@ def main() -> int:
         if blocked:
             print("预检未通过，未复制任何文件。", file=sys.stderr)
             return 2
+        methods = {}
         for operation in plan:
             destination = Path(operation["destination"])
             if operation.get("create_only"):
                 destination.mkdir(parents=True, exist_ok=True)
                 continue
             source = Path(operation["source"])
-            destination.parent.mkdir(parents=True, exist_ok=True)
             if operation["directory"]:
-                shutil.copytree(
-                    source,
-                    destination,
-                    ignore=shutil.ignore_patterns(*sorted(IGNORE_NAMES)),
-                )
+                # 逐文件复制，保证每个文件都走明文友好的复制路径。
+                destination.mkdir(parents=True, exist_ok=True)
+                for child in sorted(source.rglob("*")):
+                    if not child.is_file() or ignored(child):
+                        continue
+                    relative = child.relative_to(source)
+                    target = destination / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    method = copy_file_plain(child, target)
+                    methods[method] = methods.get(method, 0) + 1
             else:
-                shutil.copy2(source, destination)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                method = copy_file_plain(source, destination)
+                methods[method] = methods.get(method, 0) + 1
+
+        fallback = methods.get("copy2", 0)
+        if fallback:
+            print(
+                f"提示：{fallback} 个文件使用了普通复制，"
+                "若企业加密软件生效，这些文件可能被加密。",
+                file=sys.stderr,
+            )
+        print(
+            json.dumps(
+                {"copy_methods": methods},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
         return 0
 
     return 2 if blocked else 0
