@@ -1,6 +1,6 @@
 # EnergyMind Windows 版安装与使用指南
 
-版本：0.1.5  
+版本：0.1.6  
 适用系统：Windows 10 / 11 64 位  
 更新日期：2026-11-30
 
@@ -64,8 +64,8 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 
 ### 3.1 使用安装包（推荐）
 
-1. 解压 `EnergyMind_0.1.5_x64-win64.zip`。
-2. 双击 `EnergyMind_0.1.5_x64-setup.exe`。
+1. 解压 `EnergyMind_0.1.6_x64-win64.zip`。
+2. 双击 `EnergyMind_0.1.6_x64-setup.exe`。
 3. 如果 Windows 提示“Windows 已保护你的电脑”，点击“更多信息”，再点击“仍要运行”。
 4. 按向导完成安装。
 5. 从开始菜单打开 EnergyMind。
@@ -79,7 +79,7 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 如果 IT 要求校验文件完整性：
 
 ```powershell
-certutil -hashfile EnergyMind_0.1.5_x64-setup.exe SHA256
+certutil -hashfile EnergyMind_0.1.6_x64-setup.exe SHA256
 ```
 
 把输出结果和 `SHA256.txt` 中的值对比，一致才使用。
@@ -234,14 +234,15 @@ AI 使用工具时，回答上方会出现工具记录，例如：
 
 使用前需要两步：
 
-1. 安装 `lark-cli`，并**用你自己的飞书账号**登录。
-2. 在“全局设置 → lark-cli 路径”填写路径；如果 `lark-cli` 已在 PATH 中，保留默认值 `lark-cli` 即可。
+1. 安装 `lark-cli`。这一步由 IT 统一完成，您不需要打开命令行。
+2. 在“全局设置 → 飞书账号”里点“**扫码登录飞书**”，用手机上的飞书 App 扫一下屏幕上的二维码，再在手机上点“确认登录”，最后回到 EnergyMind 点“我已完成”。
 
-关于账号，有三点要说明：
+关于账号，有四点要说明：
 
 - EnergyMind 不保存、也不转发任何飞书账号信息。它只是调用本机安装的 `lark-cli`，读日历、搜消息、发消息都是 `lark-cli` 以本机已登录的那个账号去执行。
 - 因此 EnergyMind 用的是**这台电脑上 `lark-cli` 当前登录的那个账号**。请确认登录的是你自己的账号，不要用别人的账号登录后共用同一台电脑。
 - 安装包和程序文件里不含任何人的飞书账号或密钥，新同事安装后不会关联到其他同事的飞书账号。
+- 扫码登录只申请日历、消息、文档、云空间、知识库、多维表格、任务这七类权限，不会获得您飞书里的其他数据。需要换成自己的账号时，在同一个位置点“退出登录”再重新扫码即可。
 
 可以这样问：
 
@@ -345,9 +346,10 @@ python -m pip install openpyxl python-docx python-pptx
 
 ### 10.7 找不到 lark-cli，或飞书提示无权限
 
-1. 先安装 `lark-cli`，然后在“全局设置 → lark-cli 路径”填写完整路径；如果已在 PATH 中，保留 `lark-cli` 即可。
-2. 如果程序能找到 `lark-cli` 但读不到日历或消息，通常是**没有登录**或**登录的不是你的账号**。请在命令行执行 `lark-cli` 的登录命令，用你自己的飞书账号重新登录。
-3. 多人共用同一台电脑时，`lark-cli` 只会记住一个账号。换人使用前请先重新登录，否则会用上一个人的身份操作飞书。
+1. 先安装 `lark-cli`，然后在“全局设置 → lark-cli 路径”填写完整路径；如果已在 PATH 中，保留 `lark-cli` 即可。这一步可以请 IT 代做，您不需要打开命令行。
+2. 如果程序能找到 `lark-cli` 但读不到日历或消息，通常是**没有登录**或**登录的不是你的账号**。回到“全局设置 → 飞书账号”，点“退出登录”，再点“扫码登录飞书”，用你自己的飞书账号重新扫码。
+3. 二维码过期时界面会提示，重新点一次“扫码登录飞书”即可，不需要重启程序。
+4. 多人共用同一台电脑时，`lark-cli` 只会记住一个账号。换人使用前请先退出登录再扫码，否则会用上一个人的身份操作飞书。
 
 ### 10.8 Outlook 相关功能不可用
 
@@ -367,7 +369,7 @@ python -m pip install openpyxl python-docx python-pptx
 
 1. 退出 EnergyMind。
 2. 备份重要会话和生成的文件。
-3. 运行新版本 `EnergyMind_0.1.5_x64-setup.exe`。
+3. 运行新版本 `EnergyMind_0.1.6_x64-setup.exe`。
 4. 安装完成后重新打开。
 
 一般情况下，设置和会话会保留；如果公司要求干净升级，请先导出重要内容。
@@ -387,14 +389,14 @@ python -m pip install openpyxl python-docx python-pptx
 
 ## 12. 交付前检查清单
 
-- [ ] 已安装 EnergyMind 0.1.5
+- [ ] 已安装 EnergyMind 0.1.6
 - [ ] 已填写 Base URL、API Key、模型
 - [ ] 左下角显示“已就绪”
 - [ ] 已发一条简单消息并收到回复
 - [ ] 已确认写操作会弹确认框
 - [ ] 已按需导入 `skills\engineering-file-organizer`
 - [ ] 已按需安装 Python 依赖 / Outlook / lark-cli
-- [ ] 如启用飞书：已用**本人**飞书账号登录 `lark-cli`，并确认 EnergyMind 读到的是自己账号的数据
+- [ ] 如启用飞书：已在“全局设置 → 飞书账号”扫码登录**本人**账号，并确认 EnergyMind 读到的是自己账号的数据
 - [ ] 已知晓“AI 结果必须人工核对”
 - [ ] 已知晓“API Key 和业务数据不要外传”
 

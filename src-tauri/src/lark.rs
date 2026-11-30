@@ -8,6 +8,148 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_OUTPUT_CHARS: usize = 8000;
 
+/// 应用实际会调用到的飞书业务域，登录时只申请这些权限，避免一次授权过多。
+/// 与 `lark.rs`、`lark_docs.rs` 里出现的子命令一一对应。
+const LOGIN_DOMAINS: &[&str] = &["calendar", "im", "docs", "drive", "wiki", "base", "task"];
+
+fn run_json(args: &[String], lark_cli: &str) -> Result<Value, String> {
+    let raw = execute_cli_raw(args, lark_cli)?;
+    serde_json::from_str::<Value>(&raw)
+        .map_err(|e| format!("lark-cli 返回内容无法解析（{e}）：{raw}"))
+}
+
+fn error_message(payload: &Value) -> String {
+    payload["error"]["message"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .unwrap_or("飞书返回了未知错误")
+        .to_string()
+}
+
+/// 读取本机已登录的飞书账号。未登录时返回空列表，而不是报错。
+///
+/// lark-cli 有两种返回形态：已登录时是用户数组，未配置时是
+/// `{"ok": true, "reason": "not_configured", "users": []}` 这样的对象。
+/// 两种都要认，否则未登录会被误判成“读取失败”。
+pub fn login_state(lark_cli: &str) -> Result<Value, String> {
+    let args: Vec<String> = ["auth", "list", "--json"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let payload = run_json(&args, lark_cli)?;
+    let list = match &payload {
+        Value::Array(_) => payload.as_array(),
+        Value::Object(_) if payload["ok"] == Value::Bool(false) => {
+            return Err(error_message(&payload))
+        }
+        Value::Object(_) => payload["users"].as_array(),
+        _ => None,
+    };
+    let users: Vec<Value> = list
+        .map(|list| {
+            list.iter()
+                .map(|item| {
+                    json!({
+                        "appId": item["appId"].as_str().unwrap_or_default(),
+                        "userName": item["userName"].as_str().unwrap_or_default(),
+                        "userOpenId": item["userOpenId"].as_str().unwrap_or_default(),
+                        "tokenStatus": item["tokenStatus"].as_str().unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "users": users }))
+}
+
+/// 发起飞书扫码登录：立刻拿到授权链接，不阻塞界面。
+pub fn login_begin(lark_cli: &str) -> Result<Value, String> {
+    let mut args: Vec<String> = ["auth", "login", "--no-wait", "--json"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    args.push("--domain".to_string());
+    args.push(LOGIN_DOMAINS.join(","));
+
+    let payload = run_json(&args, lark_cli)?;
+    if payload["ok"] == Value::Bool(false) {
+        return Err(error_message(&payload));
+    }
+    let device_code = payload["device_code"]
+        .as_str()
+        .filter(|c| !c.is_empty())
+        .ok_or("飞书没有返回设备码，请重试")?;
+    let verification_url = payload["verification_url"]
+        .as_str()
+        .filter(|u| !u.is_empty())
+        .ok_or("飞书没有返回授权链接，请重试")?;
+    let expires_in = payload["expires_in"].as_u64().unwrap_or(600);
+
+    Ok(json!({
+        "deviceCode": device_code,
+        "verificationUrl": verification_url,
+        "expiresIn": expires_in,
+    }))
+}
+
+/// 把授权链接渲染成二维码图片，返回 data URL，前端直接 <img> 显示。
+pub fn login_qrcode(verification_url: &str, lark_cli: &str) -> Result<String, String> {
+    let path = std::env::temp_dir().join(format!(
+        "energymind-lark-login-{}.png",
+        uuid::Uuid::new_v4()
+    ));
+    let args: Vec<String> = [
+        "auth",
+        "qrcode",
+        verification_url,
+        "--output",
+        &path.to_string_lossy(),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+
+    let result = execute_cli_raw(&args, lark_cli);
+    let bytes = std::fs::read(&path);
+    let _ = std::fs::remove_file(&path);
+    result?;
+    let bytes = bytes.map_err(|e| format!("二维码图片读取失败：{e}"))?;
+    if !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Err("二维码图片格式异常，请重试".to_string());
+    }
+    use base64::Engine;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// 用户扫码后完成登录，阻塞到飞书确认或超时。
+pub fn login_finish(device_code: &str, lark_cli: &str) -> Result<Value, String> {
+    let args: Vec<String> = ["auth", "login", "--device-code", device_code, "--json"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let payload = run_json(&args, lark_cli)?;
+    if payload["ok"] == Value::Bool(false) {
+        return Err(error_message(&payload));
+    }
+    Ok(json!({ "ok": true }))
+}
+
+/// 退出当前飞书账号。
+pub fn logout(lark_cli: &str) -> Result<(), String> {
+    let args: Vec<String> = ["auth", "logout", "--json"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let payload = run_json(&args, lark_cli)?;
+    if payload["ok"] == Value::Bool(false) {
+        return Err(error_message(&payload));
+    }
+    Ok(())
+}
+
 pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({

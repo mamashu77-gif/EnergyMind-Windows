@@ -34,6 +34,40 @@ fn open_file(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 读取 lark-cli 路径；未保存时回退到默认值。
+fn lark_cli_of(app: &AppHandle) -> String {
+    settings::load_settings(app.clone())
+        .ok()
+        .map(|s| s.lark_cli.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "lark-cli".to_string())
+}
+
+#[tauri::command]
+fn lark_login_state(app: AppHandle) -> Result<serde_json::Value, String> {
+    lark::login_state(&lark_cli_of(&app))
+}
+
+#[tauri::command]
+fn lark_login_begin(app: AppHandle) -> Result<serde_json::Value, String> {
+    lark::login_begin(&lark_cli_of(&app))
+}
+
+#[tauri::command]
+fn lark_login_qrcode(app: AppHandle, verification_url: String) -> Result<String, String> {
+    lark::login_qrcode(&verification_url, &lark_cli_of(&app))
+}
+
+#[tauri::command]
+fn lark_login_finish(app: AppHandle, device_code: String) -> Result<serde_json::Value, String> {
+    lark::login_finish(&device_code, &lark_cli_of(&app))
+}
+
+#[tauri::command]
+fn lark_logout(app: AppHandle) -> Result<(), String> {
+    lark::logout(&lark_cli_of(&app))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -54,6 +88,11 @@ pub fn run() {
             lark_oauth::lark_oauth_callback,
             lark_oauth::get_lark_user_info,
             lark_oauth::get_gateway_models,
+            lark_login_state,
+            lark_login_begin,
+            lark_login_qrcode,
+            lark_login_finish,
+            lark_logout,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -136,6 +136,8 @@ where lark-cli
 
 ### 第 2 步：登录飞书账号
 
+普通用户不需要打开命令行：在「全局设置 → 飞书账号」里点「扫码登录飞书」，用手机飞书 App 扫码并确认即可。下面是可以交给 IT 或自己执行的等价命令：
+
 ```powershell
 lark-cli auth login
 ```
@@ -147,6 +149,8 @@ lark-cli auth status
 ```
 
 返回 JSON 中需要看到身份状态为 `ready`。
+
+> 应用内的扫码登录只申请 `calendar,im,docs,drive,wiki,base,task` 七类权限，与上面命令手动全量授权不同。需要更少权限时，用命令行的 `--domain` 精确指定。
 
 ### 第 3 步：在 EnergyMind 里填路径
 

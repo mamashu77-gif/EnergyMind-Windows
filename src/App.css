@@ -212,6 +212,12 @@ input, textarea { font-family: inherit; border: none; outline: none; background:
 .primary:hover:not(:disabled) { background: #2560e0; }
 .primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* ---------- 飞书扫码登录 ---------- */
+.lark-login-btn { align-self: flex-start; }
+.lark-login-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lark-qrcode { width: 200px; height: 200px; align-self: center; border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: #fff; image-rendering: pixelated; }
+.lark-link { display: block; padding: 8px; background: var(--bubble); border-radius: 6px; font-size: 11px; color: var(--muted); word-break: break-all; user-select: all; }
+
 /* ---------- markdown ---------- */
 .md { font-size: 14px; line-height: 1.6; }
 .md p { margin: 0 0 12px; }

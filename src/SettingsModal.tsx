@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LarkLogin } from "./LarkLogin";
 import type { Settings } from "./types";
 
 export const MODEL_LABELS: Record<string, string> = {
@@ -94,6 +95,8 @@ export function SettingsModal({
             />
             <span className="field-hint">留空自动查找，飞书日历和消息通过它读取</span>
           </label>
+
+          <LarkLogin />
 
           <label className="field">
             <span className="field-label">最大工具轮次</span>

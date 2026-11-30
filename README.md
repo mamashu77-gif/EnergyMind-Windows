@@ -4,7 +4,7 @@
 
 ## 下载
 
-- [Windows 0.1.5 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.5)
+- [Windows 0.1.6 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.6)
 - [0.1.2 使用说明：功能、API Key、飞书、技能](docs/ENERGYMIND_使用说明.md)
 - [Gitee 仓库](https://gitee.com/mashu77/energy-mind)
 
@@ -20,6 +20,7 @@
 - 工具调用可视化：展示每次工具调用的参数、结果与耗时
 - 写操作确认：改文件、发消息等敏感操作先弹窗确认
 - 技能面板：内置 / 本地 / 团队技能，支持启用、排序、版本历史与回滚
+- 飞书扫码登录：在设置里点一下按钮、用手机飞书 App 扫码即可，不用打开终端
 - 会话管理：会话与设置保存在本机，不上传
 
 内置技能（Rust 侧实现）：
