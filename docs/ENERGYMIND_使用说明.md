@@ -118,6 +118,8 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 
 飞书能力全部通过官方 `lark-cli` 完成，EnergyMind 本身不保存飞书账号密码。
 
+请用**你自己的飞书账号**登录 `lark-cli`。EnergyMind 使用的是这台电脑上 `lark-cli` 当前登录的那个账号；多人共用电脑时，`lark-cli` 只记住一个账号，换人使用前请先重新登录，否则会用上一个人的身份读写飞书。安装包和程序文件里不含任何人的飞书账号或密钥。
+
 ### 第 1 步：安装 lark-cli
 
 ```powershell
