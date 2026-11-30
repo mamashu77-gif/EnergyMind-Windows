@@ -4,7 +4,7 @@
 
 ## 下载
 
-- [Windows 0.1.3 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.3)
+- [Windows 0.1.5 安装包、完整发布包与使用指南](https://github.com/mamashu77-gif/EnergyMind-Windows/releases/tag/v0.1.5)
 - [0.1.2 使用说明：功能、API Key、飞书、技能](docs/ENERGYMIND_使用说明.md)
 - [Gitee 仓库](https://gitee.com/mashu77/energy-mind)
 
@@ -64,7 +64,7 @@
 - 技能面板只显示一个 `organizer`；实际实现来自 `%USERPROFILE%\.EnergyMind\skills\engineering-file-organizer` 完整包（`SKILL.md`、`rules/`、`scripts/`、`tests/`）。
 - `organizer` 与 `engineering-file-organizer` 两个 id 都会读取同一份技能说明和版本历史，不再分别展示。
 - 旧的独立 `organizer` 副本可归档到 `%USERPROFILE%\.EnergyMind\skills-backup\`，不要重新放回 `skills\` 目录。
-- 资料缺失不阻断输出：现有资料照常分类复制，缺失项标注在对应叶子目录名后，例如 `工程文件\TO DCC (缺规格书封面、规格书PDF)`；整组缺失时仍生成带标注的空目录。执行后对话里会列出 `missing` 与 `annotated_folders`。
+- 资料缺失不阻断输出：现有资料照常分类复制；缺哪个文件就写在离它最近的目录名上，例如 `工程文件\PCBA试做资料\坐标 (缺坐标文件)`；直接上级只写缺资料的子目录名，例如 `PCBA试做资料 (缺坐标、丝印)`；顶层 `工程文件` 不加标注；整组缺失时仍生成带标注的空目录。执行后对话里会列出 `missing` 与 `annotated_folders`。
 - 应用未安装技能包时，会回退到 `organize.rs` 内嵌的脚本与规则表，两者与技能包保持同源。
 
 ### 安全约定

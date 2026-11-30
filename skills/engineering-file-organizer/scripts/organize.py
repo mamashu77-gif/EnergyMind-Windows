@@ -23,7 +23,6 @@ IGNORE_PREFIXES = ("~$", "._")
 TEMPLATE_RE = re.compile(r"\{([a-z_]+)\}")
 MISSING_PREFIX = "缺"
 MISSING_SEPARATOR = "、"
-MAX_FOLDER_NAME = 80
 
 
 def ignored(path: Path) -> bool:
@@ -112,28 +111,6 @@ def annotate_folder(folder: str, labels) -> str:
     if not cleaned:
         return folder
     return f"{folder} ({MISSING_PREFIX}{MISSING_SEPARATOR.join(cleaned)})"
-
-
-def summarize_children(prefix: str, folder_missing: dict):
-    """把 ``prefix`` 之下各级缺失汇总成「子目录名-具体缺项」的列表。"""
-    merged = {}
-    head = prefix.rstrip("/") + "/"
-    for child, labels in sorted(folder_missing.items()):
-        if not child.startswith(head):
-            continue
-        tail = child[len(head):]
-        if not tail:
-            continue
-        # 只汇总直接子目录，写成「子目录名-缺项」，避免父目录名过长。
-        child_name = tail.split("/")[0]
-        bucket = merged.setdefault(child_name, [])
-        for label in labels:
-            if label not in bucket:
-                bucket.append(label)
-    return [
-        f"{name}-{'、'.join(display_label(x) for x in labels)}"
-        for name, labels in merged.items()
-    ]
 
 
 def rule_folders(rule, base_values: dict):
@@ -397,11 +374,10 @@ def main() -> int:
                 if group["label"] not in labels:
                     labels.append(group["label"])
 
-    # 逐级构造「原目录路径 -> 新目录路径」映射。
-    # 1) 缺失所在的目录：在自身名字后追加缺项，如 `坐标 (缺坐标文件)`。
-    # 2) 顶层目录（如 `工程文件`）：缺失涉及两个及以上直接子目录时，
-    #    在顶层名字后汇总「子目录名-缺项」，让接收方打开前就看到缺口。
-    # 中间层级一律不改名，避免 Windows 路径超长导致复制失败。
+    # 逐级构造「原目录路径 -> 新目录路径」映射。标注只加在两类目录上：
+    # 1) 缺失资料所在的目录本身 —— 写具体缺哪些文件，如 `坐标 (缺坐标文件)`；
+    # 2) 该目录的直接上级 —— 只写缺资料的子目录名，如 `PCBA试做资料 (缺坐标、丝印)`。
+    # 顶层 `工程文件` 是整包容器，不加标注；更上层同样不写，保持结构干净、路径可控。
     seeds = {op["folder"] for op in plan if not op.get("directory") and op.get("folder")}
     seeds |= set(folder_missing)
     all_folders = set()
@@ -410,12 +386,18 @@ def main() -> int:
         for depth in range(1, len(parts) + 1):
             all_folders.add("/".join(parts[:depth]))
 
-    # 统计每个顶层目录下受影响的一级子目录，两个及以上才值得汇总标注。
+    # 统计每个上级目录下有哪些直接子目录缺资料。
     affected = {}
     for folder in folder_missing:
         parts = folder.split("/")
         if len(parts) >= 2:
-            affected.setdefault(parts[0], set()).add(parts[1])
+            affected.setdefault("/".join(parts[:-1]), []).append(parts[-1])
+    for parent, names in affected.items():
+        ordered = []
+        for name in names:
+            if name not in ordered:
+                ordered.append(name)
+        affected[parent] = ordered
 
     # 目标文件里最长的文件名，用于估算最坏绝对路径长度。
     longest_name = max(
@@ -425,8 +407,7 @@ def main() -> int:
     # Windows 单条路径上限 260，留出余量避免边界上失败。
     path_budget = 250 - len(str(dst)) - len(full) - 1 - longest_name
 
-    def build_folder_map(summary_mode):
-        """summary_mode: full=子目录名+缺项，short=只列子目录名，none=不汇总。"""
+    def build_folder_map(include_parent_summary):
         mapping = {}
         for path in sorted(all_folders, key=lambda name: (name.count("/"), name)):
             parts = path.split("/")
@@ -438,26 +419,18 @@ def main() -> int:
             labels = folder_missing.get(path)
             if labels:
                 new_name = annotate_folder(name, labels)
-            elif len(parts) == 1 and summary_mode != "none":
-                entries = summarize_children(path, folder_missing)
-                if len(entries) >= 2:
-                    if summary_mode == "short":
-                        entries = [entry.split("-", 1)[0] for entry in entries]
-                    new_name = annotate_folder(name, entries)
+            elif include_parent_summary and affected.get(path) and len(parts) >= 2:
+                # 顶层 `工程文件` 是整包容器，按需求方要求不加任何标注。
+                new_name = annotate_folder(name, affected[path])
             mapping[path] = f"{base}/{new_name}" if base else new_name
         return mapping
 
-    folder_map = build_folder_map("full")
-    for mode in ("short", "none"):
-        deepest = max(
-            (len(mapped) for mapped in folder_map.values()), default=0
-        )
-        if deepest <= path_budget:
-            break
-        folder_map = build_folder_map(mode)
+    folder_map = build_folder_map(True)
+    if max((len(mapped) for mapped in folder_map.values()), default=0) > path_budget:
+        # 路径预算不够时退回只标缺资料目录自身，绝不为了标注牺牲可用性。
+        folder_map = build_folder_map(False)
 
-    # 报告里的展示形式：父目录用原名，只保留被改名的这一级的新名字，
-    # 避免把长前缀在每条记录里重复一遍。
+    # 报告里的展示形式：父目录用原名，只保留被改名的这一级的新名字。
     changed = {}
     for path, mapped in folder_map.items():
         if mapped.split("/")[-1] != path.split("/")[-1]:

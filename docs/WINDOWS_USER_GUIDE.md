@@ -1,8 +1,8 @@
 # EnergyMind Windows 版安装与使用指南
 
-版本：0.1.2  
+版本：0.1.5  
 适用系统：Windows 10 / 11 64 位  
-更新日期：2026-11-29
+更新日期：2026-11-30
 
 ## 1. 先了解：EnergyMind 是什么
 
@@ -64,8 +64,8 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 
 ### 3.1 使用安装包（推荐）
 
-1. 解压 `EnergyMind_0.1.2_x64-win64.zip`。
-2. 双击 `EnergyMind_0.1.2_x64-setup.exe`。
+1. 解压 `EnergyMind_0.1.5_x64-win64.zip`。
+2. 双击 `EnergyMind_0.1.5_x64-setup.exe`。
 3. 如果 Windows 提示“Windows 已保护你的电脑”，点击“更多信息”，再点击“仍要运行”。
 4. 按向导完成安装。
 5. 从开始菜单打开 EnergyMind。
@@ -79,7 +79,7 @@ python -m pip install openpyxl python-docx python-pptx pandas matplotlib
 如果 IT 要求校验文件完整性：
 
 ```powershell
-certutil -hashfile EnergyMind_0.1.2_x64-setup.exe SHA256
+certutil -hashfile EnergyMind_0.1.5_x64-setup.exe SHA256
 ```
 
 把输出结果和 `SHA256.txt` 中的值对比，一致才使用。
@@ -204,7 +204,10 @@ AI 使用工具时，回答上方会出现工具记录，例如：
 
 - 输出目录必须是尚不存在的新路径。
 - 只依据路径、文件名和目录结构整理，不解析文档内容。
-- 遇到缺失、多候选、命名不符、目标冲突时，技能会暂停并提示，不要猜。
+- 资料缺失不会中断整理：现有资料照常分类输出，缺哪个文件就写在离它最近的目录名上，例如 `PCBA试做资料/坐标 (缺坐标文件)`。
+- 该目录的直接上级只写缺资料的子目录名，例如 `PCBA试做资料 (缺坐标、丝印)`；顶层 `工程文件` 不加任何标注，保持结构干净。
+- 某个资料组整组缺失时，仍会生成一个带标注的空目录，让接收方一眼看到缺口。
+- 遇到多候选、命名不符、多个板卡、目标冲突时，技能会暂停并提示，不要猜。
 - 默认复制副本，不移动、不删除、不覆盖来源。
 
 ## 8. 常见工作场景
@@ -353,7 +356,7 @@ python -m pip install openpyxl python-docx python-pptx
 
 1. 退出 EnergyMind。
 2. 备份重要会话和生成的文件。
-3. 运行新版本 `EnergyMind_0.1.2_x64-setup.exe`。
+3. 运行新版本 `EnergyMind_0.1.5_x64-setup.exe`。
 4. 安装完成后重新打开。
 
 一般情况下，设置和会话会保留；如果公司要求干净升级，请先导出重要内容。
@@ -373,7 +376,7 @@ python -m pip install openpyxl python-docx python-pptx
 
 ## 12. 交付前检查清单
 
-- [ ] 已安装 EnergyMind 0.1.2
+- [ ] 已安装 EnergyMind 0.1.5
 - [ ] 已填写 Base URL、API Key、模型
 - [ ] 左下角显示“已就绪”
 - [ ] 已发一条简单消息并收到回复

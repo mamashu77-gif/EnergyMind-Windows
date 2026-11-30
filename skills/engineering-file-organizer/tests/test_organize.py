@@ -173,13 +173,13 @@ class OrganizerTests(unittest.TestCase):
                 (output / A_FULL / "工程文件/BOM" / f"{A_FULL}.xls").is_file()
             )
 
-    def test_parent_folder_summarizes_when_two_or_more_children_missing(self):
-        """缺失涉及两个以上子目录时，上层 `工程文件` 汇总标注，避免漏看。"""
+    def test_annotation_stays_on_the_folder_nearest_to_the_missing_file(self):
+        """顶层 `工程文件` 不标注；缺项写在资料所在目录，上级只列子目录名。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = dict(A_FILES)
-            del files["SCH.PDF"]
-            del files["SCH认证.PDF"]
+            del files["丝印.PDF"]
+            del files["Pick Place for " + A_SHORT + ".txt"]
             source = build_fixture(root, A_MATERIAL, A_FULL, files)
             output = root / "out"
 
@@ -187,10 +187,23 @@ class OrganizerTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             report = json.loads(result.stdout)
-            parents = [f for f in report["annotated_folders"] if f.startswith("工程文件 (")]
-            self.assertEqual(len(parents), 1, report["annotated_folders"])
-            self.assertIn("PDF", parents[0])
-            self.assertIn("认证", parents[0])
+            annotated = report["annotated_folders"]
+            # 顶层容器不改名。
+            self.assertFalse(
+                [f for f in annotated if f.split("/")[0].startswith("工程文件 (")],
+                annotated,
+            )
+            # 上级只写缺资料的子目录名，不写具体文件。
+            self.assertIn("工程文件/PCBA试做资料 (缺坐标、丝印)", annotated)
+            # 具体缺哪个文件，写在离它最近的目录上。
+            self.assertIn("工程文件/PCBA试做资料/丝印 (缺丝印)", annotated)
+            self.assertIn(
+                "工程文件/PCBA试做资料/坐标 (缺坐标文件)", annotated
+            )
+            base = output / A_FULL
+            self.assertTrue(
+                (base / "工程文件/PCBA试做资料 (缺坐标、丝印)").is_dir()
+            )
 
     def test_no_folder_is_annotated_with_empty_missing_list(self):
         """任何目录名都不能出现 `(缺)` 这种空标注。"""

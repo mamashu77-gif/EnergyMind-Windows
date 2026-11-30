@@ -203,7 +203,7 @@ fn system_prompt(now: Option<&str>) -> String {
          7. 用户要求做表、写报告、做汇报材料时，必须调用 office_create_excel / office_create_word / office_create_ppt 生成可编辑文件，把完整内容写进工具参数；不要只输出 Markdown 冒充文件。生成后在回答里说明保存位置。\n\
          8. 涉及邮件时先调用 mail_list_inbox 查看，再按需 mail_read_message；只有用户明确要求回信时才调用 mail_reply_draft，并说明“已生成草稿、未发送”，绝不能声称邮件已发送。\n\
          9. 飞书发消息 / 回复消息是写操作：先确认群聊（lark_search_chats）和内容，用户没有明确要求时不要发送；发送后在回答里说明已发出的对象。\n\
-         10. 整理 PCB/PCBA 物料资料时，先用 files_preview_organize 生成计划，多候选、命名不符、目标冲突要提问，不要猜；资料缺失不阻断，按现有资料输出并在对应叶子目录名后标注缺失项；缺失跨两个及以上子目录时在顶层 `工程文件` 名后汇总子目录缺项；整组缺失也要建带标注的空目录，用户明确同意后再调用 files_apply_organize；执行后必须复述报告里的 missing 和 annotated_folders，只依据路径和文件名，不解析文档内容，不移动或删除来源文件。"
+         10. 整理 PCB/PCBA 物料资料时，先用 files_preview_organize 生成计划，多候选、命名不符、目标冲突要提问，不要猜；资料缺失不阻断，按现有资料输出；具体缺哪个文件只写在离资料最近的目录上，其直接上级只写缺资料的子目录名，顶层 `工程文件` 不加标注；整组缺失也要建带标注的空目录，用户明确同意后再调用 files_apply_organize；执行后必须复述报告里的 missing 和 annotated_folders，只依据路径和文件名，不解析文档内容，不移动或删除来源文件。"
     )
 }
 
